@@ -92,6 +92,17 @@ export function readingTapSteps(text: ReaderText, occurrence: ReaderOccurrence, 
 // Keep the server's existing settings key for the Reading button.
 export const READING_MODE_ID = 'deep_learning';
 
+export function unknownWordEffect(mode: ReadingModeSettings) {
+  // Read keeps its original tap feedback. Custom effect names may not have a renderer yet.
+  if (mode.id === READING_MODE_ID) return 'heartbeat';
+  const effect = mode.unknownWordEffectTypeId;
+  if (effect === 'heartbeat' || effect === 'color_change') return effect;
+  return mode.id === 'introduction' ? 'color_change' : 'heartbeat';
+}
+
+const repeatCount = (value: number | undefined, fallback: number) =>
+  value !== undefined && Number.isInteger(value) ? Math.max(1, Math.min(20, value)) : fallback;
+
 export function buildPlayback(text: ReaderText, mode: ReadingModeSettings, states: Record<string, WordStatus>, startSample = 0): PlaybackStep[] {
   if (mode.id === READING_MODE_ID) return [];
   const narration = (start: number, end: number): PlaybackStep[] => {
@@ -107,8 +118,7 @@ export function buildPlayback(text: ReaderText, mode: ReadingModeSettings, state
   };
   if (mode.id === 'introduction') return narration(startSample, text.narration.frameCount);
   const steps: PlaybackStep[] = [];
-  const unknown = text.occurrences.filter(o => o.learning && states[wordKey(text.textReleaseId, o.id)] === 'LEARNING');
-  const sentenceRanges = new Map(text.narrationSource === 'SENTENCES'
+  const sentenceRanges = new Map(text.narrationSource === 'SENTENCES' || !('id' in text.narration)
     ? text.sentences.map(sentence => [sentence.id, sentence]) : []);
   const lastWordBySentence = new Map(text.occurrences.map(o => [o.sentenceId, o.id]));
   // Character starts can land inside the first consonant. Keep the preceding
@@ -117,10 +127,24 @@ export function buildPlayback(text: ReaderText, mode: ReadingModeSettings, state
     Math.max(sentenceRanges.get(o.sentenceId)?.startSample ?? 0,
       index === 0 ? 0 : Math.min(o.startSample, text.occurrences[index - 1].endSample)),
   ]));
-  const wordCount = Math.max(1, Math.min(20, mode.unknownWordRepetitions ?? 5));
+  const firstStart = new Map<string, number>();
+  const practiceWords = new Map<string, ReaderOccurrence[]>();
+  for (const word of text.occurrences) {
+    if (!firstStart.has(word.sentenceId)) firstStart.set(word.sentenceId, wordStarts.get(word.id)!);
+    if (!word.learning || states[wordKey(text.textReleaseId, word.id)] !== 'LEARNING' ||
+        word.endSample <= startSample || word.endSample > text.narration.frameCount) continue;
+    const words = practiceWords.get(word.sentenceId) ?? [];
+    words.push(word);
+    practiceWords.set(word.sentenceId, words);
+  }
+  const wordCount = repeatCount(mode.unknownWordRepetitions, 5);
+  // Older servers sent only a word count for teaching. Keep those lessons word-only.
+  const replay = mode.repeatSentenceAfterWordPractice ?? (mode.sentenceRepetitions !== undefined);
+  const threshold = repeatCount(mode.repeatSentenceWhenUnknownCountAtLeast, 2);
+  const replays = repeatCount(mode.sentenceRepetitions, 2);
   let cursor = startSample;
-  for (const occurrence of unknown) {
-    if (occurrence.endSample <= cursor || occurrence.startSample >= text.narration.frameCount || occurrence.endSample > text.narration.frameCount) continue;
+  const practiceWord = (occurrence: ReaderOccurrence) => {
+    if (occurrence.endSample <= cursor) return;
     const wordStart = wordStarts.get(occurrence.id)!;
     // Hear the complete word naturally before inserting its practice plays.
     // Published clip bounds include speech tails beyond character timestamps.
@@ -137,10 +161,10 @@ export function buildPlayback(text: ReaderText, mode: ReadingModeSettings, state
     // Sentence lessons replay the original occurrence, including its lead-in,
     // even when an older publication contains separately generated word audio.
     // This preserves the exact voice, emphasis and pronunciation heard in context.
+    const shared = 'id' in text.narration && occurrence.learning!.clipSource === 'VOCABULARY';
+    const source = shared ? [{ asset: occurrence.learning!.clip, startSample: 0, endSample: occurrence.learning!.clip.frameCount }]
+      : narration(wordStart, wordEnd);
     for (let i = 0; i < wordCount; i++) {
-      const shared = 'id' in text.narration && occurrence.learning!.clipSource === 'VOCABULARY';
-      const source = shared ? [{ asset: occurrence.learning!.clip, startSample: 0, endSample: occurrence.learning!.clip.frameCount }]
-        : narration(wordStart, wordEnd);
       steps.push(...source.map(step => ({ ...step, channel: 'drill' as const,
         occurrenceId: occurrence.id, narrationSample: handoff,
         repetition: { kind: 'word' as const, label: occurrence.text, index: i + 1, total: wordCount },
@@ -148,6 +172,35 @@ export function buildPlayback(text: ReaderText, mode: ReadingModeSettings, state
         pauseAfter: true })));
     }
     cursor = handoff;
+  };
+  for (const [index, sentence] of text.sentences.entries()) {
+    const words = practiceWords.get(sentence.id);
+    if (!words) continue;
+    const range = sentenceRanges.get(sentence.id);
+    const start = range?.startSample ?? firstStart.get(sentence.id) ?? sentence.startSample;
+    const end = range?.endSample ?? Math.min(text.narration.frameCount,
+      Math.max(sentence.endSample, words.at(-1)!.learning!.cutEndSample));
+    if (end <= cursor) continue;
+
+    // In sentence-first mode hear the uninterrupted context, then return to
+    // the beginning for the same inline practice used by word-first mode.
+    if (mode.playbackOrder === 'sentence_first') {
+      const intro = narration(cursor, end);
+      if (intro.length) intro[intro.length - 1].pauseAfter = true;
+      steps.push(...intro);
+      cursor = start;
+    }
+    words.forEach(practiceWord);
+    if (!replay || words.length < threshold) continue;
+    steps.push(...narration(cursor, end));
+    cursor = end;
+    // Replays are complete, uninterrupted sentences. Mark them as drills so
+    // seeking always lands on the original pass, never inside an extra replay.
+    const sentenceSteps = narration(start, end);
+    for (let i = 1; i <= replays; i++) {
+      steps.push(...sentenceSteps.map(step => ({ ...step, channel: 'drill' as const, pauseBefore: true,
+        repetition: { kind: 'sentence' as const, label: `Sentence ${index + 1}`, index: i, total: replays } })));
+    }
   }
   if (cursor < text.narration.frameCount) steps.push(...narration(cursor, text.narration.frameCount));
   return steps;

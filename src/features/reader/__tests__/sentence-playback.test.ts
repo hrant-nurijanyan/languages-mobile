@@ -1,6 +1,6 @@
 import { SentencePlayback, initialPlaybackState, type PlaybackState } from '../sentence-playback';
 import { prepareAudio, type PreparedAudio } from '../prepared-audio';
-import { readingTapSteps, wordClipSteps, type PlaybackStep } from '../model';
+import { buildPlayback, DEFAULT_MODES, readingTapSteps, wordClipSteps, type PlaybackStep } from '../model';
 import { sentenceFixture } from '../testing/fixture';
 import { createAudioPlayer, createAudioPlaylist } from 'expo-audio';
 import { Platform } from 'react-native';
@@ -179,6 +179,31 @@ it('keeps all word repetitions and pauses in one uninterrupted sentence segment'
   expect(state.playing).toBe(false); expect(state.canResume).toBe(false);
   expect(mockPlayers[0].seekTo).not.toHaveBeenCalled(); expect(prepareAudio).toHaveBeenCalledTimes(1);
 });
+it('pauses and resumes a sentence replay, then seeks back to the first pass without rebuilding audio', async () => {
+  const plan = buildPlayback(sentenceFixture, {
+    ...DEFAULT_MODES[1], playbackOrder: 'sentence_first', unknownWordRepetitions: 1,
+    repeatSentenceWhenUnknownCountAtLeast: 1, sentenceRepetitions: 2,
+  }, { 'release-a:cat1': 'LEARNING' });
+  await engine.play(plan, 400, 'pub');
+  const track = [...mockTracks.values()][0];
+  const replay = track.spans.find(s => !s.silence && s.step.repetition?.kind === 'sentence')!;
+  await jest.advanceTimersByTimeAsync(replay.start + 80);
+  expect(state.repetition).toMatchObject({ kind: 'sentence', index: 1, total: 2 });
+  engine.pause();
+  const position = state.sample;
+  await jest.advanceTimersByTimeAsync(700);
+  expect(state).toMatchObject({ canResume: true, sample: position });
+  await engine.resume();
+  await jest.advanceTimersByTimeAsync(100);
+  expect(state.sample).toBeGreaterThan(position);
+  expect(state.repetition?.index).toBe(1);
+  await engine.play(plan, 400, 'pub', 200);
+  expect(mockPlayers[0].seekTo).toHaveBeenLastCalledWith(0.2);
+  await jest.advanceTimersByTimeAsync(100);
+  expect(state.repetition).toBeUndefined();
+  expect(prepareAudio).toHaveBeenCalledTimes(1);
+});
+
 it('retains prepared audio and loaded queues across mode switches', async () => {
   const a = drills(), b = drills().slice(0, 2);
   engine.warm([a, b], 200, 'pub'); await flush();

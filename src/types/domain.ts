@@ -37,7 +37,10 @@ export interface ReadingModeSettings {
   enabled: boolean;
   displayName: string;
   order: number;
+  unknownWordEffectTypeId?: string;
   unknownWordRepetitions?: number;
+  playbackOrder?: 'word_practice_first' | 'sentence_first';
+  repeatSentenceAfterWordPractice?: boolean;
   repeatSentenceWhenUnknownCountAtLeast?: number;
   sentenceRepetitions?: number;
 }

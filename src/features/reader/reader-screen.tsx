@@ -9,7 +9,7 @@ import { controlSize, layout, palette, radii, spacing, typography } from '@/src/
 import type { AppSettings, ReadingModeSettings } from '@/src/types/domain';
 import { useResource } from './use-resource';
 import { usePlayback } from './use-playback';
-import { activeOccurrence, buildPlayback, DEFAULT_MODES, meaning, nextUnknownStatus, READING_MODE_ID, readingTapSteps, sentenceStartSample, textTokens, timeLabel, wordKey } from './model';
+import { activeOccurrence, buildPlayback, DEFAULT_MODES, meaning, nextUnknownStatus, READING_MODE_ID, readingTapSteps, sentenceStartSample, textTokens, timeLabel, unknownWordEffect, wordKey } from './model';
 import { fitTranslationLabel } from './translation-fit';
 import { flushReaderChanges, pendingReaderChanges, readerTimestamp, saveReaderChange } from './state-store';
 import type { ReaderOccurrence, ReaderResponse, WordStatus } from './types';
@@ -45,7 +45,7 @@ function ReadingWorkspace({ response, settings, fontNotice }: { response: Reader
   }, [settings.readingModes]);
   const [mode, setMode] = useState<ReadingModeSettings>(() => availableModes[0]);
   const reading = mode.id === READING_MODE_ID;
-  const listening = mode.id === 'introduction';
+  const effect = unknownWordEffect(mode);
   const audio = usePlayback(token ?? '', user?.id ?? '', response.publicationId);
   const tokenized = useMemo(() => textTokens(text), [text]);
   const activeId = audio.occurrenceId ?? activeOccurrence(text, audio.sample);
@@ -222,8 +222,8 @@ function ReadingWorkspace({ response, settings, fontNotice }: { response: Reader
                 <ReaderWordToken {...token} suffix={trailing}
                   status={status} active={occurrence.id === activeId && audio.playing}
                   disabled={finishing || activating}
-                  listeningHighlight={listening && highlighted}
-                  pulseKey={!listening && highlighted ? pulseKey : null}
+                  colorHighlight={effect === 'color_change' && highlighted}
+                  pulseKey={effect === 'heartbeat' && highlighted ? pulseKey : null}
                   settings={settings} onToggle={toggleUnknown}
                   audioHint={reading ? hasUnknownClip ? 'play unknown-word clip' : 'play sentence' : 'jump to sentence'}
                   onLayout={layoutWord}
@@ -277,7 +277,7 @@ function passageType(settings: AppSettings) {
   };
 }
 
-const ReaderWordToken = memo(function ReaderWordToken({ occurrence, word, leading, suffix, status, active, disabled, listeningHighlight, pulseKey, settings, onToggle, onSeek, onLayout, audioHint }: {
+const ReaderWordToken = memo(function ReaderWordToken({ occurrence, word, leading, suffix, status, active, disabled, colorHighlight, pulseKey, settings, onToggle, onSeek, onLayout, audioHint }: {
   occurrence: ReaderOccurrence;
   word: string;
   leading: string;
@@ -285,7 +285,7 @@ const ReaderWordToken = memo(function ReaderWordToken({ occurrence, word, leadin
   status: WordStatus | undefined;
   active: boolean;
   disabled: boolean;
-  listeningHighlight: boolean;
+  colorHighlight: boolean;
   pulseKey: string | null;
   settings: AppSettings;
   onToggle: (occurrence: ReaderOccurrence) => void;
@@ -302,7 +302,7 @@ const ReaderWordToken = memo(function ReaderWordToken({ occurrence, word, leadin
   const {fontScale,width:screenWidth}=useWindowDimensions();
   const [translationMeasurement,setTranslationMeasurement]=useState<{key:string;width:number}|null>(null);
   const unknown = status === 'LEARNING';
-  const listeningUnknown = unknown && listeningHighlight;
+  const highlightUnknown = unknown && colorHighlight;
   const availableTranslation = meaning(occurrence).trim();
   const translation = unknown ? availableTranslation : '';
   const translationMaxSize = settings.translationFontMaxSize ?? settings.translationFontSize;
@@ -387,7 +387,7 @@ const ReaderWordToken = memo(function ReaderWordToken({ occurrence, word, leadin
           style={[styles.tokenTranslation, styles.missingTranslation, { fontSize: Math.max(12, fittedTranslation.fontSize), height: translationLineHeight,
             lineHeight: translationLineHeight/fontScale, opacity: missingOpacity, transform: [{ scale: missingScale }], width: fittedTranslation.containerWidth }]}>∅</Animated.Text>
           : translation ? <Animated.Text testID={`translation-${occurrence.id}`} accessibilityLiveRegion="polite" numberOfLines={1}
-          style={[styles.tokenTranslation, listeningUnknown && styles.listeningUnknown, { fontFamily: translationFontFamily, fontSize: fittedTranslation.fontSize,
+          style={[styles.tokenTranslation, highlightUnknown && styles.highlightUnknown, { fontFamily: translationFontFamily, fontSize: fittedTranslation.fontSize,
             minHeight: translationLineHeight, letterSpacing: fittedTranslation.letterSpacing, lineHeight: translationLineHeight/fontScale,
             fontWeight:settings.translationFontId?'normal':'700',includeFontPadding:true,
             transform: [{ scale }], width: translationWidth }]}>{translation}</Animated.Text> : null}
@@ -395,7 +395,7 @@ const ReaderWordToken = memo(function ReaderWordToken({ occurrence, word, leadin
       <Text testID={`reader-word-text-${occurrence.id}`} onLayout={event => {
         const width = Math.ceil(event.nativeEvent.layout.width);
         setWordWidth(previous => previous === width ? previous : width);
-      }} style={[styles.passage, passageType(settings), unknown && styles.unknownWord, active && styles.currentWord, listeningUnknown && styles.listeningUnknown]}>{word}</Text>
+      }} style={[styles.passage, passageType(settings), unknown && styles.unknownWord, active && styles.currentWord, highlightUnknown && styles.highlightUnknown]}>{word}</Text>
     </View>
     {suffix ? <Text onLayout={event => measurePunctuation('suffix', event)} style={[styles.passage, passageType(settings)]}>{suffix}</Text> : null}
   </View>;
@@ -434,7 +434,7 @@ const styles = StyleSheet.create({
   passage: { color: palette.ink, fontSize: 27, lineHeight: 44 },
   unknownWord: { color: palette.primaryStrong },
   currentWord: { backgroundColor: palette.primarySoft, color: palette.primaryStrong },
-  listeningUnknown: { color: palette.danger },
+  highlightUnknown: { color: palette.danger },
   dock: { paddingHorizontal: layout.phoneGutter, paddingTop: spacing[3], paddingBottom: spacing[3], borderTopWidth: 1, borderTopColor: palette.border, backgroundColor: palette.surface, width: '100%', maxWidth: layout.tabletMaxWidth, alignSelf: 'center', gap: spacing[1] },
   modeRow: { flexDirection: 'row', backgroundColor: palette.surfaceSubtle, padding: spacing[1], borderRadius: radii.lg },
   mode: { flex: 1, minHeight: controlSize.standard, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing[1], paddingVertical: spacing[2], borderRadius: radii.md, borderWidth: 1, borderColor: 'transparent' },
