@@ -22,8 +22,8 @@ The backend needs the reader publication, text-authoring and standalone-vocabula
 - Lessons list only explicitly published manifests; `/runner/[lessonId]` is the single reader.
 - Sentences retain punctuation and use real narration sample boundaries. New `narrationSource: "SENTENCES"` publications use full recorded sentence bounds for replay and drill handoffs; older publications retain their existing fallback. Selected occurrences open contextual meanings and saved vocabulary recordings.
 - **Mark all as unknown** selects all unmarked admin learning words and phrases across the lesson and adds them to Library. Existing learned words are preserved. Individual word controls work normally afterward; removed words are not automatically selected again. This bulk action requires a connection and syncs queued individual choices first.
-- The mode picker uses the display names, order and enabled state from admin settings. Introduction plays continuous narration, Teaching repeats words marked for practice, and Reading uses the existing Deep Learning settings slot. In Reading, tap a word to hear its sentence or its saved unknown-word clip. These taps preserve narration progress, and continuous playback is disabled.
-- Translation pulses start with the first natural reading of an unknown word and repeat during vocabulary practice. Pausing and gaps between vocabulary recordings do not start new pulses.
+- The mode picker uses the names, order and enabled state from admin. Reopen the lesson to load changes. Listen (`introduction`) plays continuous narration. Read (`deep_learning`) plays a tapped word's sentence or saved unknown-word clip and preserves narration progress. Deep Learning (`teaching`) adds word practice.
+- Listen and Deep Learning each use the selected unknown-word effect. Color Change turns the spoken word and translation red. Heartbeat pulses the translation. Missing or unsupported effect IDs use Color Change in Listen and Heartbeat in Deep Learning. Read retains its tap feedback.
 - Words are heard naturally in context first, followed by the configured number of extra practice plays. The configured pause applies after that natural occurrence, between every practice play, and before narration continues after the word. A visible counter shows the active practice play, and pausing retains the exact track position.
 - Words use text release and occurrence IDs, so equal spellings remain independent. Saved states are New, Learning, and Learned.
 - One playback controller owns a player for the prepared continuous track and cancels playback on mode changes, navigation, and backgrounding.
@@ -53,17 +53,20 @@ Existing `build:android:production`, `build:ios:production`, and EAS submit scri
 
 ## Smooth repetition playback
 
-Practice reads each selected word in context before its extra repetitions, then
-continues after that word. Playback prepares one continuous
-PCM WAV locally from the authenticated publication assets. It plays once rather
-than stopping, seeking and starting a player for every word. The source narration,
-clips, immutable publications and persisted learning states remain unchanged.
+With **Word practice first**, Deep Learning plays each selected word in context,
+repeats it the configured number of times, then continues from that word.
+**Sentence first** adds one uninterrupted pass before this practice for each
+sentence with a selected unknown word. Sentences without selected words play once.
 
-For new publications marked `clipSource: "VOCABULARY"`, word repetitions play
-the complete saved standalone recording. The narration handoff still uses the
-published source bounds, so context continues from the correct position. Audio
-assets, hashes and private caches are shared normally; repeated occurrences can
-reference one recording. Older publications retain the historical behavior below.
+In either order, **Repeat the sentence after word practice** adds the configured
+number of complete replays when the sentence meets the minimum unknown-word
+count. Each selected occurrence counts once. These replays contain no drills.
+Older settings with only a word count retain word-only practice.
+
+The player prepares continuous PCM audio from the authenticated publication
+assets. Sentence-based publications use the original recorded sentence for
+practice. With a single narration file, words marked `clipSource: "VOCABULARY"`
+use the complete saved standalone recording.
 
 Historical word practice pauses at the selected word's published clip end, keeping speech
 tails that extend beyond its character timestamp. Repeats use the

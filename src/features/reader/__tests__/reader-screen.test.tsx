@@ -332,6 +332,41 @@ it('highlights the spoken unknown word and its translation red in Listen without
   expect(color('translation-cat2')).toBe(palette.primaryStrong);
 });
 
+it('uses the configured effect and playback settings by ID even when the modes are renamed and reordered', async () => {
+  const original = mockResource.settings;
+  const animation = jest.spyOn(Animated, 'sequence').mockReturnValue({ start: jest.fn(), stop: jest.fn(), reset: jest.fn() });
+  const color = (id: string) => StyleSheet.flatten(renderer.root.findAll(node => node.props.testID === id)[0].props.style).color;
+  try {
+    mockResource.settings = { ...settings, readingModes: [
+      { ...DEFAULT_MODES[1], displayName: 'Deep Learning', order: 0, unknownWordEffectTypeId: 'color_change',
+        unknownWordRepetitions: 7, playbackOrder: 'sentence_first', repeatSentenceAfterWordPractice: false,
+        repeatSentenceWhenUnknownCountAtLeast: 1, sentenceRepetitions: 3 },
+      { ...DEFAULT_MODES[0], displayName: 'Listen', order: 1, unknownWordEffectTypeId: 'heartbeat' },
+      { ...DEFAULT_MODES[2], enabled: false },
+    ] };
+    await refresh();
+    expect(button('accessibilityLabel', 'Mode Reading')).toBeUndefined();
+    await act(async () => button('accessibilityLabel', 'Mode Deep Learning').props.onPress());
+    await tapWord('cat2');
+    const [steps, pauseMs] = mockAudio.play.mock.calls.at(-1)!;
+    expect(pauseMs).toBe(400);
+    expect(steps.filter(step => step.repetition?.kind === 'word')).toHaveLength(7);
+    expect(steps.some(step => step.repetition?.kind === 'sentence')).toBe(false);
+    mockAudio.occurrenceId = 'cat2';
+    mockAudio.repetition = { kind: 'word', label: 'cat', index: 1, total: 7 };
+    await refresh();
+    expect(color('reader-word-text-cat2')).toBe(palette.danger);
+    expect(color('translation-cat2')).toBe(palette.danger);
+    expect(animation).not.toHaveBeenCalled();
+    mockAudio.occurrenceId = null;
+    mockAudio.repetition = undefined;
+    mockAudio.sample = 750;
+    await act(async () => button('accessibilityLabel', 'Mode Listen').props.onPress());
+    expect(color('translation-cat2')).toBe(palette.primaryStrong);
+    expect(animation).toHaveBeenCalledTimes(1);
+  } finally { mockResource.settings = original; animation.mockRestore(); }
+});
+
 it('pulses the translation on the first natural reading in Practice', async () => {
   const start = jest.fn();
   const animation = jest.spyOn(Animated, 'sequence').mockReturnValue({ start, stop: jest.fn(), reset: jest.fn() });

@@ -1,7 +1,32 @@
-import { activeOccurrence, buildPlayback, DEFAULT_MODES, meaning, nextUnknownStatus, sentenceStartSample, textTokens, wordKey } from '../model';
+import { activeOccurrence, buildPlayback, DEFAULT_MODES, meaning, nextUnknownStatus, sentenceStartSample, textTokens, unknownWordEffect, wordKey } from '../model';
 import { fixture, sentenceFixture } from '../testing/fixture';
 
 describe('immutable occurrence-based reading', () => {
+  it('keeps mode defaults for missing or custom effects and ignores a legacy Read effect', () => {
+    for (const unknownWordEffectTypeId of [undefined, 'custom-glow']) {
+      expect(unknownWordEffect({ ...DEFAULT_MODES[0], unknownWordEffectTypeId })).toBe('color_change');
+      expect(unknownWordEffect({ ...DEFAULT_MODES[1], unknownWordEffectTypeId })).toBe('heartbeat');
+    }
+    expect(unknownWordEffect({ ...DEFAULT_MODES[2], unknownWordEffectTypeId: 'color_change' })).toBe('heartbeat');
+  });
+  it('plays a whole sentence first, restarts inline practice, then replays once at the exact threshold', () => {
+    const mode = { ...DEFAULT_MODES[1], playbackOrder: 'sentence_first' as const, unknownWordRepetitions: 1,
+      repeatSentenceWhenUnknownCountAtLeast: 2, repeatSentenceAfterWordPractice: true, sentenceRepetitions: 1 };
+    const plan = buildPlayback(fixture, mode, { 'release-a:cat1': 'LEARNING', 'release-a:cat2': 'LEARNING' });
+    expect(plan.map(step => [step.repetition?.kind ?? 'context', step.startSample, step.endSample])).toEqual([
+      ['context', 0, 1000], ['context', 0, 450], ['word', 100, 450],
+      ['context', 450, 1000], ['word', 600, 1000], ['sentence', 0, 1000],
+    ]);
+    expect(buildPlayback(fixture, { ...mode, repeatSentenceAfterWordPractice: false },
+      { 'release-a:cat1': 'LEARNING', 'release-a:cat2': 'LEARNING' })).toEqual(plan.slice(0, -1));
+  });
+  it('finishes the rest of the sentence before any full replay and retains the recording tail', () => {
+    const plan = buildPlayback(fixture, { ...DEFAULT_MODES[1], unknownWordRepetitions: 1,
+      repeatSentenceWhenUnknownCountAtLeast: 1, sentenceRepetitions: 1 }, { 'release-a:cat1': 'LEARNING' });
+    expect(plan.map(step => [step.repetition?.kind ?? 'context', step.startSample, step.endSample])).toEqual([
+      ['context', 0, 450], ['word', 100, 450], ['context', 450, 900], ['sentence', 0, 900], ['context', 900, 1000],
+    ]);
+  });
   it('respects separately recorded sentence boundaries in practice', () => {
     const text = { ...sentenceFixture, narrationSource: 'SENTENCES' as const,
       sentences: [{ ...sentenceFixture.sentences[0], endSample: 480 },
