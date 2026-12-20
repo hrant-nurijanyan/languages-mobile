@@ -26,6 +26,17 @@ export interface ReaderOccurrence {
   };
 }
 
+export interface ReaderSentence {
+  id: string;
+  text: string;
+  charStart: number;
+  charEnd: number;
+  startSample: number;
+  endSample: number;
+  asset?: ReaderAsset;
+  explanation?: string;
+}
+
 export interface ReaderText {
   textId: string;
   textReleaseId: string;
@@ -36,7 +47,7 @@ export interface ReaderText {
   sourceLanguage: string;
   narration: ReaderAsset | { kind: 'sentences'; sampleRate: number; frameCount: number };
   narrationSource?: 'SENTENCES';
-  sentences: { id: string; text: string; charStart: number; charEnd: number; startSample: number; endSample: number; asset?: ReaderAsset }[];
+  sentences: ReaderSentence[];
   occurrences: ReaderOccurrence[];
 }
 

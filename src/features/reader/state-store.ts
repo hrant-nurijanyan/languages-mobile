@@ -39,12 +39,22 @@ export function setReaderSession(nextToken: string | null, nextUser: string | nu
   if (user && token) void flushReaderChanges().catch(() => undefined);
 }
 
-export async function saveReaderChange(id: string, change: ReaderChange) {
+export function saveReaderChange(id: string, change: ReaderChange) {
+  return saveReaderChanges(id, [change]);
+}
+
+/** Persist a single review covering multiple occurrences in one local write. */
+export async function saveReaderChanges(id: string, changes: ReaderChange[]) {
   const store = await load(id);
-  const previous = store.pending.find(item => changeKey(item) === changeKey(change));
-  // A delayed pause cannot erase an already queued completion.
-  if (change.kind === 'progress' && previous?.kind === 'progress' && previous.completed) change = { ...change, completed: true };
-  store.pending = [...store.pending.filter(item => changeKey(item) !== changeKey(change)), change];
+  const byKey = new Map(store.pending.map(item => [changeKey(item), item]));
+  for (const change of changes) {
+    const key = changeKey(change);
+    const previous = byKey.get(key);
+    // A delayed pause cannot erase an already queued completion.
+    byKey.set(key, change.kind === 'progress' && previous?.kind === 'progress' && previous.completed
+      ? { ...change, completed: true } : change);
+  }
+  store.pending = [...byKey.values()];
   try { await AsyncStorage.setItem(storageKey(id), JSON.stringify(store.pending)); }
   catch { store.error = 'Progress is held in memory. Keep this page open until it syncs.'; }
   notify();

@@ -1,11 +1,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { apiClient } from '@/src/shared/api/client';
-import { flushReaderChanges, pendingReaderChanges, readerTimestamp, saveReaderChange, setReaderSession } from '../state-store';
+import { flushReaderChanges, pendingReaderChanges, readerTimestamp, saveReaderChange, saveReaderChanges, setReaderSession } from '../state-store';
 import type { ReaderChange } from '../types';
 jest.mock('@/src/shared/api/client', () => ({ apiClient: { saveReaderChange: jest.fn() }, ApiError: class extends Error {} }));
 
 const send = apiClient.saveReaderChange as jest.Mock;
-const change = (occurrenceId = 'cat1'): ReaderChange => ({ kind: 'word', publicationId: 'publication', textReleaseId: 'release', occurrenceId, status: 'LEARNING', clientUpdatedAt: readerTimestamp() });
+const change = (occurrenceId = 'cat1'): Extract<ReaderChange, {kind: 'word'}> => ({ kind: 'word', publicationId: 'publication', textReleaseId: 'release', occurrenceId, status: 'LEARNING', clientUpdatedAt: readerTimestamp() });
 beforeEach(async () => { setReaderSession(null, null); send.mockReset(); send.mockResolvedValue({}); await AsyncStorage.clear(); });
 
 it('coalesces retries per occurrence while retaining a repeated word as a separate entry', async () => {
@@ -38,4 +38,13 @@ it('preserves a queued completion when a later blur saves the playback position'
 
 it('generates strictly ordered mutation timestamps even in the same millisecond', () => {
   const first = readerTimestamp(); const second = readerTimestamp(); expect(second > first).toBe(true);
+});
+
+it('saves all matching occurrences offline and syncs only the corrected answer for each', async () => {
+  const words = [change('first'), change('last')];
+  await saveReaderChanges('reviewer', words.map(word => ({ ...word, status: 'LEARNED' })));
+  await saveReaderChanges('reviewer', [change('first'), change('last')]);
+  setReaderSession('token', 'reviewer');
+  await flushReaderChanges();
+  expect(send.mock.calls.map(([, update]) => [update.occurrenceId, update.status])).toEqual([['first', 'LEARNING'], ['last', 'LEARNING']]);
 });

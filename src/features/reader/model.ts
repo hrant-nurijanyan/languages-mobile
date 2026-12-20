@@ -35,6 +35,10 @@ function splitOpeningMarks(gap: string, atStart = false): [string, string] {
 export function textTokens(text: ReaderText) {
   const occurrences = [...text.occurrences].sort((a, b) => a.charStart - b.charStart);
   if (!occurrences.length) return { prefix: text.text, tokens: [] };
+  const explained = new Map(text.sentences.flatMap((sentence, index) => {
+    const explanation = sentence.explanation?.trim();
+    return explanation ? [[sentence.id, { sentence: sentence.text.trim(), explanation, number: index + 1 }] as const] : [];
+  }));
   const [prefix, openingMarks] = splitOpeningMarks(text.text.slice(0, occurrences[0].charStart), true);
   let leading = openingMarks;
   return {
@@ -48,6 +52,7 @@ export function textTokens(text: ReaderText) {
         leading,
         word: text.text.slice(occurrence.charStart, occurrence.charEnd),
         suffix,
+        note: next?.sentenceId !== occurrence.sentenceId ? explained.get(occurrence.sentenceId) : undefined,
       };
       leading = nextLeading;
       return token;
@@ -59,6 +64,34 @@ export const nextUnknownStatus = (status: WordStatus | undefined): WordStatus =>
 
 export function activeOccurrence(text: ReaderText, sample: number) {
   return text.occurrences.find(o => sample >= o.startSample && sample < o.endSample)?.id ?? null;
+}
+
+/** Hold the preceding word through breaths and punctuation. Highlighting
+ * still uses activeOccurrence, which deliberately goes blank during silence. */
+export function scrollAnchor(text: ReaderText, sample: number) {
+  const words = text.occurrences;
+  let low = 0, high = words.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (words[mid].startSample <= sample) low = mid + 1;
+    else high = mid;
+  }
+  return words[Math.max(0, low - 1)]?.id ?? null;
+}
+
+export type ReturnDirection = 'up' | 'down' | null;
+
+/** A word must move clearly back into view before dismissing the control.
+ * This prevents fractional scroll/layout changes at the dock from toggling it. */
+export function returnDirection(previous: ReturnDirection, top: number, bottom: number, height: number): ReturnDirection {
+  if (height <= 0) return null;
+  if (bottom - top >= height) return bottom < 0 ? 'up' : top > height ? 'down' : null;
+  if (top < -1) return 'up';
+  if (bottom > height + 1) return 'down';
+  const inset = Math.min(8, (height - (bottom - top)) / 2);
+  if (previous === 'up' && top < inset) return 'up';
+  if (previous === 'down' && bottom > height - inset) return 'down';
+  return null;
 }
 
 export function sentenceStartSample(text: ReaderText, occurrence: ReaderOccurrence) {

@@ -23,8 +23,9 @@ const makeWord = (
 describe('word library', () => {
   it('defaults to source order regardless of the order returned by the server', () => {
     const first = makeWord('release-a', 1, 'LEARNING'), last = makeWord('release-a', 3, 'LEARNING');
+    last.occurrence.text = 'garden';
     const input = [last, first];
-    expect(buildWordLibrary(input)[0].words).toEqual([first, last]);
+    expect(buildWordLibrary(input)[0].words.map(row => row.occurrence)).toEqual([first.occurrence, last.occurrence]);
     expect(input).toEqual([last, first]);
   });
   it('shuffles distinct occurrences without losing their audio/meaning or mutating text order', () => {
@@ -63,10 +64,13 @@ describe('word library', () => {
     expect(library[0].words.map(word => word.occurrence.id)).toEqual(['release-a-cat1']);
   });
 
-  it('keeps repeated spellings and different text releases independent', () => {
+  it('merges repeated spellings within one text, retaining every meaning and review target in source order', () => {
+    const last = makeWord('release-a', 3, 'LEARNING');
+    last.occurrence.text = ' CAT ';
     const library = buildWordLibrary([
+      last,
       makeWord('release-a', 1, 'LEARNING'),
-      makeWord('release-a', 3, 'LEARNING'),
+      last,
       makeWord('release-b', 1, 'LEARNING'),
     ]);
 
@@ -74,8 +78,21 @@ describe('word library', () => {
       'Morning garden · Text 1',
       'Morning garden · Text 2',
     ]);
-    expect(library[0].words).toHaveLength(2);
+    expect(library[0].words).toHaveLength(1);
+    expect(library[0].words[0]).toMatchObject({
+      occurrenceIds: ['release-a-cat1', 'release-a-cat2'], meanings: ['կատու', 'երկրորդ կատու'],
+    });
+    expect(wordPlayback(library[0].words[0])[0].asset.id).toBe('clip1');
     expect(library[1].words).toHaveLength(1);
     expect(library[0].words[0].occurrence.id).not.toBe(library[1].words[0].occurrence.id);
+  });
+
+  it('deduplicates repeated phrases without repeating identical translations', () => {
+    const first = makeWord('release-a', 1, 'LEARNING');
+    first.occurrence.text = "It's time";
+    const second = { ...first, occurrence: { ...first.occurrence, id: 'again', text: 'it’s  TIME' } };
+    expect(buildWordLibrary([first, second])[0].words).toMatchObject([
+      { occurrenceIds: ['release-a-cat1', 'again'], meanings: ['կատու'] },
+    ]);
   });
 });

@@ -55,6 +55,18 @@ describe('immutable occurrence-based reading', () => {
     expect(meaning(fixture.occurrences[3])).toBe('երկրորդ կատու');
     expect(wordKey('release-a', 'cat1')).not.toBe(wordKey('release-b', 'cat1'));
   });
+  it('keeps a nonblank explanation only on the sentence’s final token, after punctuation', () => {
+    const text = { ...sentenceFixture, sentences: sentenceFixture.sentences.map((s, i) => ({
+      ...s, explanation: i ? '   ' : '  Բացատրություն  ',
+    })) };
+    const { tokens } = textTokens(text);
+    expect(tokens.filter(t => t.note)).toEqual([expect.objectContaining({
+      occurrence: expect.objectContaining({ id: 'cat1' }), suffix: '. ',
+      note: { number: 1, sentence: 'A cat.', explanation: 'Բացատրություն' },
+    })]);
+    expect(textTokens(sentenceFixture).tokens.some(token => token.note)).toBe(false);
+    expect(buildPlayback(text, DEFAULT_MODES[1], {})).toEqual(buildPlayback(sentenceFixture, DEFAULT_MODES[1], {}));
+  });
   it('attaches opening marks to the next word and preserves closing marks and paragraph breaks', () => {
     const text = '"A cat!"\r\n\r\n(A “cat”?)';
     const occurrences = [...text.matchAll(/[A-Za-z]+/g)].map((match, index) => ({
