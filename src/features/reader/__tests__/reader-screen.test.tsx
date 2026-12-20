@@ -12,7 +12,10 @@ import { apiClient } from '@/src/shared/api/client';
 import { palette } from '@/src/shared/theme';
 
 jest.mock('expo-router', () => ({ useRouter: () => ({ replace: jest.fn() }), useFocusEffect: jest.fn() }));
-jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: jest.requireActual('react-native').View }));
+jest.mock('react-native-safe-area-context', () => ({
+  SafeAreaView: jest.requireActual('react-native').View,
+  useSafeAreaInsets: () => ({ top: 20, right: 0, bottom: 16, left: 0 }),
+}));
 jest.mock('@/src/shared/auth/session-context', () => ({ useSession: () => mockSession }));
 jest.mock('@/src/shared/api/client', () => ({ apiClient: { activateLessonVocabulary: jest.fn() } }));
 jest.mock('../use-resource', () => ({ useResource: () => ({ value: mockResource, loading: false, error: null }) }));
@@ -76,6 +79,51 @@ const scrollPassage = (y: number) => act(async () => {
 const returnUp = () => button('accessibilityLabel', 'Scroll up to current word');
 const returnDown = () => button('accessibilityLabel', 'Scroll down to current word');
 
+it.each(DEFAULT_MODES)('opens explanations only when idle in $displayName without moving or playing the passage', async mode => {
+  const original = mockResource.response;
+  const explain = () => button('accessibilityLabel', 'Explain sentence 2');
+  const close = () => button('accessibilityLabel', 'Close explanation');
+  const tap = async () => act(async () => explain().props.onPress({ nativeEvent: { pageX: 180, pageY: 460 } }));
+  const explanation = 'Բացատրություն\nSecond line';
+  jest.spyOn(ScrollView.prototype, 'scrollTo').mockImplementation(scrollTo);
+  try {
+    expect(explain()).toBeUndefined();
+    mockResource.response = { ...response, manifest: { ...response.manifest, texts: [{
+      ...sentenceFixture, sentences: [sentenceFixture.sentences[0], { ...sentenceFixture.sentences[1], explanation }],
+    }] } };
+    await refresh();
+    await act(async () => button('accessibilityLabel', `Mode ${mode.displayName}`).props.onPress());
+    expect(button('accessibilityLabel', 'Explain sentence 1')).toBeUndefined();
+    expect(explain().props.disabled).toBe(true);
+    await tap();
+    expect(close()).toBeUndefined();
+    mockAudio.playing = false; mockAudio.loading = true; await refresh();
+    expect(explain().props.disabled).toBe(true);
+    await tap();
+    expect(close()).toBeUndefined();
+    mockAudio.loading = false; mockAudio.canResume = true; await refresh();
+    jest.clearAllMocks();
+    expect(explain().props.disabled).toBe(false);
+    await tap();
+    expect(renderer.root.findAll(node => node.props.children === 'A cat!').length).toBeGreaterThan(0);
+    expect(renderer.root.findAll(node => node.props.children === explanation).length).toBeGreaterThan(0);
+    await act(async () => close().props.onPress());
+    expect(close()).toBeUndefined();
+    await tap();
+    await act(async () => button('testID', 'explanation-backdrop').props.onPress());
+    expect(close()).toBeUndefined();
+    expect(mockAudio.play).not.toHaveBeenCalled();
+    expect(mockAudio.resume).not.toHaveBeenCalled();
+    expect(mockAudio.pause).not.toHaveBeenCalled();
+    expect(mockAudio.stop).not.toHaveBeenCalled();
+    expect(saveReaderChange).not.toHaveBeenCalled();
+    expect(scrollTo).not.toHaveBeenCalled();
+    await tap();
+    mockAudio.playing = true; await refresh();
+    expect(close()).toBeUndefined();
+  } finally { mockResource.response = original; }
+});
+
 it('keeps the passage still through narration and repetitions, even after a manual return', async () => {
   jest.spyOn(ScrollView.prototype, 'scrollTo').mockImplementation(scrollTo);
   await layoutPassage();
@@ -111,6 +159,40 @@ it('points toward the current word and hides the arrow when the word is visible'
   expect(returnUp()).toBeUndefined();
   await scrollPassage(500);
   expect(returnUp().props.children.props.name).toBe('arrow-up');
+});
+
+it('keeps the same target between spoken words and through trailing silence', async () => {
+  await layoutPassage();
+  const placeWord = (id: string, y: number) => renderer.root.findByProps({ testID: `reader-word-${id}` })
+    .props.onLayout({ nativeEvent: { layout: { y, height: 40 } } });
+  await act(async () => { placeWord('cat1', 180); placeWord('a2', 30); });
+  for (const sample of [300, 400, 499, 720, 900, 1000]) {
+    mockAudio.sample = sample;
+    await refresh();
+    expect(returnDown()).toBeDefined();
+    expect(returnUp()).toBeUndefined();
+  }
+});
+
+it('holds the arrow through small dock and scroll fluctuations until the whole word is back in view', async () => {
+  mockAudio.sample = 750;
+  await refresh();
+  await layoutPassage();
+  // The word ends at 476. Its center is visible at scrollY 170 but its bottom is under the dock.
+  for (const y of [170, 176, 177, 174, 178]) {
+    await scrollPassage(y);
+    expect(returnDown()).toBeDefined();
+  }
+  await scrollPassage(190);
+  expect(returnDown()).toBeUndefined();
+  await scrollPassage(176);
+  expect(returnDown()).toBeUndefined();
+  for (const y of [465, 449, 448, 450]) {
+    await scrollPassage(y);
+    expect(returnUp()).toBeDefined();
+  }
+  await scrollPassage(430);
+  expect(returnUp()).toBeUndefined();
 });
 
 it('returns to the current word on request while paused', async () => {

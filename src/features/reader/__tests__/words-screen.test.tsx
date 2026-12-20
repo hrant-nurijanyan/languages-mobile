@@ -1,6 +1,7 @@
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { WordsScreen } from '../words-screen';
+import { saveReaderChanges } from '../state-store';
 import { fixture } from '../testing/fixture';
 import type { ReaderWord } from '../types';
 import type { PlaybackStep } from '../model';
@@ -15,7 +16,10 @@ jest.mock('@/src/shared/ui/screen-container', () => ({ ScreenContainer: ({ child
 jest.mock('../use-resource', () => ({ useResource: () => ({ value: mockResource, loading: false, error: null }) }));
 jest.mock('../use-playback', () => ({ usePlayback: (...args: unknown[]) => { mockPlaybackArgs(...args); return mockAudio; } }));
 jest.mock('../sync-notice', () => ({ SyncNotice: () => null }));
-jest.mock('../state-store', () => ({ pendingReaderChanges: jest.fn(async () => []) }));
+jest.mock('../state-store', () => ({
+  pendingReaderChanges: jest.fn(async () => []), flushReaderChanges: jest.fn(async () => undefined),
+  saveReaderChanges: jest.fn(async () => undefined), readerTimestamp: () => '2026-12-20T12:00:00.000Z',
+}));
 
 const mockSession = { token: 'token', user: { id: 'user' } };
 let mockParams: { textReleaseId?: string } = {};
@@ -39,7 +43,36 @@ beforeEach(() => {
   Object.assign(mockAudio, { playing: false, loading: false, error: null });
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 });
-afterEach(async () => { await act(async () => renderer?.unmount()); });
+afterEach(async () => { await act(async () => renderer?.unmount()); mockResource.words = mockWords; });
+
+it('reveals every meaning in full and lets the learner correct one answer for all duplicates', async () => {
+  const duplicate = makeWord('again', 3);
+  const long = 'նրա նյարդերին ազդում էր, նյարդայնացնում էր նրան';
+  duplicate.occurrence = { ...duplicate.occurrence, text: 'FIRST', learning: {
+    ...duplicate.occurrence.learning!, translations: [{ languageCode: 'hy', translation: long }],
+  } };
+  mockResource.words = [...mockWords, duplicate];
+  await render();
+  expect(order()).toEqual(['Play word first', 'Play word later']);
+  const meaning = () => renderer.root.findAll(node => node.props.children === `կատու\n${long}`);
+  expect(meaning()).toHaveLength(0);
+  await act(async () => button('Reveal Armenian translation for first').props.onPress());
+  expect(meaning().length).toBeGreaterThan(0);
+  expect(meaning()[0].props.numberOfLines).toBeUndefined();
+  await act(async () => button('I remember first').props.onPress());
+  expect(button('I remember first').props.accessibilityState.selected).toBe(true);
+  expect(saveReaderChanges).toHaveBeenCalledWith('user', ['first', 'again'].map(occurrenceId =>
+    expect.objectContaining({ kind: 'word', occurrenceId, textReleaseId: 'release-a', publicationId: 'pub-release-a', status: 'LEARNED' })));
+  await act(async () => button('Shuffle words').props.onPress());
+  expect(meaning()).toHaveLength(0);
+  expect(button('I remember first').props.accessibilityState.selected).toBe(true);
+  await act(async () => button("I don't remember first").props.onPress());
+  expect(button('I remember first').props.accessibilityState.selected).toBe(false);
+  expect(button("I don't remember first").props.accessibilityState.selected).toBe(true);
+  expect(saveReaderChanges).toHaveBeenLastCalledWith('user', ['first', 'again'].map(occurrenceId =>
+    expect.objectContaining({ occurrenceId, status: 'LEARNING' })));
+  expect(mockAudio.play).not.toHaveBeenCalled();
+});
 
 it('opens in text order, prepares only this text, and resets revealed meanings when shuffled', async () => {
   await render();

@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -9,13 +9,14 @@ import { controlSize, layout, palette, radii, spacing, typography } from '@/src/
 import type { AppSettings, ReadingModeSettings } from '@/src/types/domain';
 import { useResource } from './use-resource';
 import { usePlayback } from './use-playback';
-import { activeOccurrence, buildPlayback, DEFAULT_MODES, meaning, nextUnknownStatus, READING_MODE_ID, readingTapSteps, sentenceStartSample, textTokens, timeLabel, unknownWordEffect, wordKey } from './model';
+import { activeOccurrence, buildPlayback, DEFAULT_MODES, meaning, nextUnknownStatus, READING_MODE_ID, readingTapSteps, returnDirection, scrollAnchor, sentenceStartSample, textTokens, timeLabel, unknownWordEffect, wordKey, type ReturnDirection } from './model';
 import { fitTranslationLabel } from './translation-fit';
 import { flushReaderChanges, pendingReaderChanges, readerTimestamp, saveReaderChange } from './state-store';
 import type { ReaderOccurrence, ReaderResponse, WordStatus } from './types';
 import { Action, ResourceState, ui } from './ui';
 import { SyncNotice } from './sync-notice';
 import { resolveReaderFonts } from './font-cache';
+import { ExplanationButton, SentenceExplanation, type OpenNote, type SentenceNote } from './sentence-explanation';
 
 export function ReaderScreen({ lessonId }: { lessonId: string }) {
   const pinned = useRef<string | null>(null);
@@ -56,9 +57,7 @@ function ReadingWorkspace({ response, settings, fontNotice }: { response: Reader
   const listeningSample = useRef(Math.min(text.narration.frameCount, audio.sample));
   // Contextual reading clips use the audio engine but never move narration progress.
   const position = reading ? listeningSample.current : Math.min(text.narration.frameCount, audio.sample);
-  const currentWordId = audio.repetition?.occurrenceId ?? activeId ?? text.occurrences.find(o => o.sentenceId ===
-    (text.sentences.find(s => position >= s.startSample && position < s.endSample)
-      ?? [...text.sentences].reverse().find(s => position >= s.startSample))?.id)?.id ?? null;
+  const currentWordId = audio.repetition?.occurrenceId ?? activeId ?? scrollAnchor(text, audio.sample);
   const scrollRef = useRef<ScrollView>(null);
   const wordLayouts = useRef(new Map<string, { y: number; height: number }>());
   const layoutTarget = useRef(currentWordId);
@@ -82,8 +81,18 @@ function ReadingWorkspace({ response, settings, fontNotice }: { response: Reader
   const currentWordLayout = currentWordId ? wordLayouts.current.get(currentWordId) : undefined;
   const currentWordY = currentWordLayout && pageY !== null && passageY !== null
     ? pageY + passageY + currentWordLayout.y + currentWordLayout.height / 2 : null;
-  const returnUp = currentWordY !== null && currentWordY < scrollY;
-  const returnDown = currentWordY !== null && currentWordY > scrollY + viewportHeight;
+  // Word layout includes the translation lane and the row gap. Compare the
+  // English line itself with the scroll viewport, which ends above the dock.
+  const { fontScale } = useWindowDimensions();
+  const rowGap = settings.readingRowGap ?? 4;
+  const lineHeight = Math.min(passageType(settings).lineHeight * fontScale, Math.max(0, (currentWordLayout?.height ?? 0) - rowGap));
+  const wordBottom = currentWordY !== null && currentWordLayout
+    ? currentWordY + currentWordLayout.height / 2 - rowGap - scrollY : null;
+  const [direction, setDirection] = useState<ReturnDirection>(null);
+  useLayoutEffect(() => {
+    setDirection(previous => wordBottom === null ? null :
+      returnDirection(previous, wordBottom - lineHeight, wordBottom, viewportHeight));
+  }, [wordBottom, lineHeight, viewportHeight]);
   const narrationPlan = useMemo(() => buildPlayback(text, mode, states), [mode, text, states]);
   const preloadFrom = text.sentences.find(sentence => position < sentence.endSample)?.startSample ?? 0;
   const warm = audio.warm;
@@ -165,6 +174,9 @@ function ReadingWorkspace({ response, settings, fontNotice }: { response: Reader
   }, [audio.loading, audio.playing, response.publicationId, states, text.textReleaseId, user]);
   const [finishing, setFinishing] = useState(false);
   const [activating, setActivating] = useState(false);
+  const [openNote, setOpenNote] = useState<OpenNote | null>(null);
+  const canExplain = !audio.playing && !audio.loading && !finishing && !activating;
+  useEffect(() => { setOpenNote(null); }, [canExplain, mode.id, text.textReleaseId]);
   const [activationNotice, setActivationNotice] = useState('');
   const [activationError, setActivationError] = useState('');
   const unmarkedCount = response.manifest.texts.reduce((sum, item) => sum + item.occurrences.filter(o =>
@@ -209,7 +221,7 @@ function ReadingWorkspace({ response, settings, fontNotice }: { response: Reader
         {activationError ? <Text accessibilityRole="alert" style={ui.notice}>{activationError}</Text> : null}
         <View testID="reader-passage" onLayout={event => setPassageY(event.nativeEvent.layout.y)} style={styles.passageFlow}>
           {tokenized.prefix ? <Text style={[styles.passage, passageType(settings)]}>{tokenized.prefix}</Text> : null}
-          {tokenized.tokens.map(({ suffix, ...token }) => {
+          {tokenized.tokens.map(({ suffix, note, ...token }) => {
             const [trailing, ...lines] = suffix.split(/\r\n|[\r\n\u2028\u2029]/u);
             const hasLineBreak = lines.length > 0;
             const indent = lines.pop();
@@ -220,6 +232,7 @@ function ReadingWorkspace({ response, settings, fontNotice }: { response: Reader
             return (
               <Fragment key={occurrence.id}>
                 <ReaderWordToken {...token} suffix={trailing}
+                  note={note} onOpenNote={note && canExplain ? setOpenNote : undefined}
                   status={status} active={occurrence.id === activeId && audio.playing}
                   disabled={finishing || activating}
                   colorHighlight={effect === 'color_change' && highlighted}
@@ -239,14 +252,13 @@ function ReadingWorkspace({ response, settings, fontNotice }: { response: Reader
         <SyncNotice />
       </View>
     </ScrollView>
-    {viewportHeight > 0 && currentWordY !== null && (returnUp || returnDown) ? <Pressable
-      accessibilityRole="button" accessibilityLabel={returnUp ? 'Scroll up to current word' : 'Scroll down to current word'}
+    {direction && currentWordY !== null ? <Pressable
+      accessibilityRole="button" accessibilityLabel={`Scroll ${direction} to current word`}
       onPress={() => scrollRef.current?.scrollTo({ y: Math.max(0, currentWordY - viewportHeight / 2), animated: true })}
-      style={styles.returnControl}><Ionicons name={returnUp ? 'arrow-up' : 'arrow-down'} size={22} color={palette.surface} accessible={false} /></Pressable> : null}
+      style={styles.returnControl}><Ionicons name={direction === 'up' ? 'arrow-up' : 'arrow-down'} size={22} color={palette.surface} accessible={false} /></Pressable> : null}
     </View>
     <View style={styles.dock}>
       {audio.error ? <Text accessibilityRole="alert" style={ui.notice}>{audio.error}</Text> : null}
-      {audio.repetition ? <Text accessibilityLiveRegion="polite" style={styles.repetition}>{audio.repetition.label} · {audio.repetition.kind === 'word' ? 'Play' : 'Replay'} {audio.repetition.index} of {audio.repetition.total}{audio.canResume ? ' · Paused' : ''}</Text> : null}
       <View style={styles.modeRow}>{availableModes.map(item => {
         const selected = item.id === mode.id;
         return <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={`Mode ${item.displayName}`} accessibilityState={{ selected }}
@@ -256,13 +268,21 @@ function ReadingWorkspace({ response, settings, fontNotice }: { response: Reader
         onPress={event => { if (!reading && timelineWidth) start(Math.round(Math.max(0, Math.min(1, event.nativeEvent.locationX / timelineWidth)) * text.narration.frameCount)); }} style={styles.timelineTouch}>
         <View style={styles.timeline}><View style={[styles.timelineFill, { width: `${position / text.narration.frameCount * 100}%` }]} /></View>
       </Pressable>
-      <View style={ui.spread}><Text style={styles.clock}>{timeLabel(position / text.narration.sampleRate)}</Text><Text style={styles.clock}>{timeLabel(text.narration.frameCount / text.narration.sampleRate)}</Text></View>
+      <View style={ui.spread}>
+        <Text style={styles.clock}>{timeLabel(position / text.narration.sampleRate)}</Text>
+        {audio.repetition ? <View accessibilityLiveRegion="polite" style={styles.repeatStatus}>
+          <Text numberOfLines={1} style={[styles.repetition, styles.repeatLabel]}>{audio.repetition.label}</Text>
+          <Text numberOfLines={1} style={styles.repetition}> · {audio.repetition.kind === 'word' ? 'Play' : 'Replay'} {audio.repetition.index} of {audio.repetition.total}{audio.canResume ? ' · Paused' : ''}</Text>
+        </View> : null}
+        <Text style={styles.clock}>{timeLabel(text.narration.frameCount / text.narration.sampleRate)}</Text>
+      </View>
       <View style={styles.controls}>
         <Action title="" icon="refresh-outline" label="Restart narration" disabled={reading} secondary onPress={() => start(0)} />
         <View style={styles.playButton}><Action title={audio.loading ? 'Cancel loading' : audio.playing ? 'Pause' : audio.canResume ? 'Resume' : 'Play'} icon={audio.loading ? 'close' : audio.playing ? 'pause' : 'play'} label={audio.loading ? 'Cancel loading audio' : audio.playing ? 'Pause narration' : 'Play narration'} disabled={reading} onPress={() => { if (reading) return; if (audio.playing || audio.loading) audio.pause(); else if (audio.canResume) void audio.resume(); else start(position); }} /></View>
         <Action title={finishing ? 'Saving…' : textIndex + 1 < response.manifest.texts.length ? 'Next text' : 'Finish'} icon={finishing ? undefined : textIndex + 1 < response.manifest.texts.length ? 'chevron-forward' : 'checkmark'} label="Complete text" disabled={finishing} secondary onPress={() => { void finish(); }} />
       </View>
     </View>
+    {openNote && canExplain ? <SentenceExplanation item={openNote} onClose={() => setOpenNote(null)} /> : null}
   </SafeAreaView>;
 }
 
@@ -277,11 +297,13 @@ function passageType(settings: AppSettings) {
   };
 }
 
-const ReaderWordToken = memo(function ReaderWordToken({ occurrence, word, leading, suffix, status, active, disabled, colorHighlight, pulseKey, settings, onToggle, onSeek, onLayout, audioHint }: {
+const ReaderWordToken = memo(function ReaderWordToken({ occurrence, word, leading, suffix, note, onOpenNote, status, active, disabled, colorHighlight, pulseKey, settings, onToggle, onSeek, onLayout, audioHint }: {
   occurrence: ReaderOccurrence;
   word: string;
   leading: string;
   suffix: string;
+  note?: SentenceNote;
+  onOpenNote?: (item: OpenNote) => void;
   status: WordStatus | undefined;
   active: boolean;
   disabled: boolean;
@@ -325,7 +347,7 @@ const ReaderWordToken = memo(function ReaderWordToken({ occurrence, word, leadin
     measuredWidth:translationMeasurement?.key===measureKey?translationMeasurement.width:undefined,
     fontScale,
     maxContainerWidth: Math.max(1, Math.min(layout.readableMaxWidth, screenWidth - 2 * layout.phoneGutter)
-      - punctuationWidth('leading', leading) - punctuationWidth('suffix', suffix)),
+      - punctuationWidth('leading', leading) - punctuationWidth('suffix', suffix) - (note ? controlSize.minimumTarget : 0)),
   });
   const translationLineHeight = Math.ceil((settings.translationLineHeight?translationMaxSize*settings.translationLineHeight:translationMaxSize+4)*fontScale-0.0001);
   const translationWidth = fittedTranslation.containerWidth;
@@ -400,13 +422,22 @@ const ReaderWordToken = memo(function ReaderWordToken({ occurrence, word, leadin
     {suffix ? <Text onLayout={event => measurePunctuation('suffix', event)} style={[styles.passage, passageType(settings)]}>{suffix}</Text> : null}
   </View>;
 
-  return <Pressable testID={`reader-word-${occurrence.id}`} onLayout={event => onLayout(occurrence.id, event)} accessibilityRole="button"
+  const measure = (event: LayoutChangeEvent) => onLayout(occurrence.id, event);
+  const wordButton = <Pressable testID={`reader-word-${occurrence.id}`} onLayout={note ? undefined : measure} accessibilityRole="button"
     accessibilityLabel={onSeek ? `${word}, ${audioHint}` : availableTranslation ? `${word}, ${unknown ? 'marked unknown' : 'mark as unknown'}` : `${word}, check translation`}
     accessibilityHint={onSeek ? audioHint : undefined}
     accessibilityState={{ disabled, selected: unknown }} disabled={disabled}
     onPress={() => { if (onSeek) onSeek(occurrence); else if (availableTranslation) onToggle(occurrence); else showMissingTranslation(); }}>
     {contents}
   </Pressable>;
+  // Keep punctuation and the icon on one line, with independent hit targets.
+  // The top-level layout stays relative to the passage for the return arrow.
+  if (!note) return wordButton;
+  return <View onLayout={measure} style={styles.sentenceEnd}>
+    {wordButton}
+    <ExplanationButton note={note} onOpen={onOpenNote}
+      wordCenterFromBottom={(settings.readingRowGap ?? 4) + passageType(settings).lineHeight * fontScale / 2} />
+  </View>;
 });
 
 const styles = StyleSheet.create({
@@ -426,6 +457,7 @@ const styles = StyleSheet.create({
   markAll: { alignItems: 'flex-start', gap: spacing[2] },
   passageFlow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-end' },
   lineBreak: { width: '100%' },
+  sentenceEnd: { flexDirection: 'row', alignItems: 'flex-end' },
   tokenGroup: { alignItems: 'flex-end', flexDirection: 'row', flexShrink: 0, marginBottom: 4 },
   token: { alignItems: 'center', flexShrink: 0, position: 'relative' },
   translationLane: { alignItems: 'center', left: 0, overflow: 'visible', position: 'absolute', right: 0, top: 0 },
@@ -445,7 +477,9 @@ const styles = StyleSheet.create({
   timeline: { height: 4, borderRadius: 2, backgroundColor: palette.border, overflow: 'hidden' },
   timelineFill: { height: 4, backgroundColor: palette.primary },
   clock: { color: palette.inkMuted, ...typography.caption, fontVariant: ['tabular-nums'] },
-  repetition: { color: palette.primaryStrong, fontSize: 13, textAlign: 'center', paddingBottom: 6 },
+  repeatStatus: { flex: 1, flexDirection: 'row', justifyContent: 'center', alignItems: 'center' },
+  repeatLabel: { flexShrink: 1 },
+  repetition: { color: palette.primaryStrong, ...typography.caption },
   controls: { flexDirection: 'row', alignItems: 'center', gap: spacing[2], paddingTop: spacing[2] },
   playButton: { flex: 1 },
 });

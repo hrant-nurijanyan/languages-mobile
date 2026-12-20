@@ -1,12 +1,41 @@
-import { wordClipSteps, wordKey } from './model';
+import { meaning, wordClipSteps, wordKey } from './model';
 import type { ReaderWord, WordStatus } from './types';
+
+export interface LibraryWord extends ReaderWord {
+  occurrenceIds: string[];
+  meanings: string[];
+}
 
 export interface WordLibraryText {
   textReleaseId: string;
   publicationId: string;
   lessonId: string;
   title: string;
-  words: ReaderWord[];
+  words: LibraryWord[];
+}
+
+const spelling = (value: string) => value.normalize('NFKC').trim().replace(/\s+/gu, ' ').replace(/[‘’]/gu, "'").toLowerCase();
+
+function uniqueWords(words: ReaderWord[]): LibraryWord[] {
+  const entries = new Map<string, LibraryWord>();
+  for (const word of words) {
+    const key = spelling(word.occurrence.text);
+    let entry = entries.get(key);
+    if (!entry) {
+      entry = { ...word, occurrenceIds: [], meanings: [] };
+      entries.set(key, entry);
+    }
+    if (!entry.occurrenceIds.includes(word.occurrence.id)) entry.occurrenceIds.push(word.occurrence.id);
+    if (!entry.occurrence.learning?.clip?.frameCount && word.occurrence.learning?.clip?.frameCount) {
+      entry.occurrence = word.occurrence;
+    }
+    const translations = word.occurrence.learning?.translations.filter(t => ['hy', 'am'].includes(t.languageCode)) ?? [];
+    for (const value of translations.length ? translations.map(t => t.translation) : [meaning(word.occurrence)]) {
+      const translation = value.trim();
+      if (translation && !entry.meanings.includes(translation)) entry.meanings.push(translation);
+    }
+  }
+  return [...entries.values()];
 }
 
 /**
@@ -51,15 +80,15 @@ export function buildWordLibrary(
       publicationId: first.publicationId,
       lessonId: first.lessonId,
       title,
-      words: unknownWords.sort((a, b) => a.occurrence.charStart - b.occurrence.charStart),
+      words: uniqueWords(unknownWords.sort((a, b) => a.occurrence.charStart - b.occurrence.charStart)),
     }];
   });
 }
 
 export const wordPlayback = (word: ReaderWord) => wordClipSteps(word.occurrence);
 
-/** Keep occurrences distinct, including repeated spellings in the same text. */
-export function shuffleLibraryWords(words: ReaderWord[], random = Math.random): ReaderWord[] {
+/** Reorder whole review rows without losing their audio or review targets. */
+export function shuffleLibraryWords<T extends ReaderWord>(words: T[], random = Math.random): T[] {
   const shuffled = [...words];
   for (let index = shuffled.length - 1; index > 0; index--) {
     const other = Math.floor(random() * (index + 1));

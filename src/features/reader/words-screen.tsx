@@ -1,19 +1,49 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { apiClient } from '@/src/shared/api/client';
 import { useSession } from '@/src/shared/auth/session-context';
 import { controlSize, layout, motion, palette, radii, spacing, typography } from '@/src/shared/theme';
 import { ScreenContainer } from '@/src/shared/ui/screen-container';
-import { meaning, wordKey } from './model';
-import { pendingReaderChanges } from './state-store';
+import { wordKey } from './model';
+import { flushReaderChanges, pendingReaderChanges, readerTimestamp, saveReaderChanges } from './state-store';
 import { SyncNotice } from './sync-notice';
 import type { ReaderWord, WordStatus } from './types';
 import { ResourceState, ui } from './ui';
 import { usePlayback } from './use-playback';
 import { useResource } from './use-resource';
-import { buildWordLibrary, shuffleLibraryWords, wordPlayback } from './word-library';
+import { buildWordLibrary, shuffleLibraryWords, wordPlayback, type LibraryWord } from './word-library';
+
+type Answer = 'LEARNED' | 'LEARNING';
+
+function RecallButton({ word, status, selected, onReview }: {
+  word: LibraryWord;
+  status: Answer;
+  selected: boolean;
+  onReview: (word: LibraryWord, status: Answer) => void;
+}) {
+  const remembered = status === 'LEARNED';
+  const icon = remembered ? 'thumbs-up' : 'thumbs-down';
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${remembered ? 'I remember' : "I don't remember"} ${word.occurrence.text}`}
+      accessibilityState={{ selected }}
+      onPress={() => onReview(word, status)}
+      style={({ pressed }) => [styles.thumb, pressed && styles.pressed]}>
+      <View style={[styles.badge, remembered ? styles.yes : styles.no, selected && (remembered ? styles.selectedYes : styles.selectedNo)]}>
+        <Ionicons accessible={false} name={selected ? icon : `${icon}-outline`} size={20}
+          color={selected ? palette.surface : remembered ? palette.primaryStrong : palette.accentStrong} />
+      </View>
+    </Pressable>
+  );
+}
+
+async function loadWords(token: string) {
+  await flushReaderChanges();
+  return apiClient.getWords(token);
+}
 
 export function WordsScreen() {
   const { token, user } = useSession();
@@ -22,7 +52,9 @@ export function WordsScreen() {
   const selectedReleaseId = Array.isArray(params.textReleaseId)
     ? params.textReleaseId[0]
     : params.textReleaseId;
-  const resource = useResource(apiClient.getWords);
+  const resource = useResource(loadWords);
+  const { width, fontScale } = useWindowDimensions();
+  const [answers, setAnswers] = useState<Record<string, Answer>>({});
   const [overrides, setOverrides] = useState<Record<string, WordStatus>>({});
   const [revealed, setRevealed] = useState<Record<string, boolean>>({});
   const [requestedWord, setRequestedWord] = useState<string | null>(null);
@@ -30,11 +62,14 @@ export function WordsScreen() {
 
   useEffect(() => {
     if (!user) return;
+    let active = true;
     void pendingReaderChanges(user.id).then(changes => {
+      if (!active) return;
       setOverrides(Object.fromEntries(changes.flatMap(change => change.kind === 'word'
         ? [[wordKey(change.textReleaseId, change.occurrenceId), change.status]]
         : [])));
     });
+    return () => { active = false; };
   }, [resource.value, user]);
 
   const library = useMemo(
@@ -44,9 +79,10 @@ export function WordsScreen() {
   const selectedText = library.find(text => text.textReleaseId === selectedReleaseId);
   const audio = usePlayback(token ?? '', user?.id ?? '', selectedText?.publicationId ?? '');
   const stop = audio.stop;
+  useFocusEffect(useCallback(() => { setAnswers({}); }, []));
   useEffect(() => {
-    setRevealed({}); setShuffled(null); setRequestedWord(null); stop();
-  }, [selectedReleaseId, selectedText?.publicationId, stop]);
+    setRevealed({}); setShuffled(null); setRequestedWord(null); setAnswers({}); stop();
+  }, [selectedReleaseId, selectedText?.publicationId, stop, user?.id]);
   const isShuffled = shuffled?.releaseId === selectedReleaseId;
   const displayedWords = useMemo(() => {
     const words = selectedText?.words ?? [];
@@ -69,6 +105,18 @@ export function WordsScreen() {
   };
   const closeText = () => router.replace('/(tabs)/vocabulary');
 
+  const review = (word: LibraryWord, status: Answer) => {
+    const key = wordKey(word.textReleaseId, word.occurrence.id);
+    if (!user || answers[key] === status) return;
+    // Keep the row in place until the next visit so a tap can be corrected.
+    setAnswers(current => ({ ...current, [key]: status }));
+    const clientUpdatedAt = readerTimestamp();
+    void saveReaderChanges(user.id, word.occurrenceIds.map(occurrenceId => ({
+      kind: 'word', publicationId: word.publicationId, textReleaseId: word.textReleaseId,
+      occurrenceId, status, clientUpdatedAt,
+    })));
+  };
+
   const playWord = (word: ReaderWord) => {
     const key = wordKey(word.textReleaseId, word.occurrence.id);
     const steps = wordPlayback(word);
@@ -83,6 +131,8 @@ export function WordsScreen() {
       keys: shuffleLibraryWords(displayedWords).map(word => wordKey(word.textReleaseId, word.occurrence.id)) } : null);
   };
 
+  const textWidth = Math.min(width - layout.phoneGutter * 2, layout.tabletMaxWidth);
+  const translationWidth = (textWidth - reviewWidth) / 2 - 2 * spacing[2];
   return (
     <ScreenContainer scroll maxWidth={layout.tabletMaxWidth}>
       <View style={styles.screen}>
@@ -100,7 +150,7 @@ export function WordsScreen() {
 
               <View style={styles.detailHeader}>
                 <Text accessibilityRole="header" style={styles.detailTitle}>{selectedText.title}</Text>
-                <Text style={ui.subtitle}>Tap an English word to hear it. Tap the covered translation to reveal it.</Text>
+                <Text style={ui.subtitle}>Tap a word to listen. Thumbs up marks it learned for your next visit. Thumbs down keeps it in practice.</Text>
               </View>
 
               <View style={styles.orderRow}>
@@ -120,45 +170,63 @@ export function WordsScreen() {
                 </View>
               </View>
 
-              <SyncNotice />
               {audio.error ? <Text accessibilityRole="alert" style={ui.notice}>{audio.error}</Text> : null}
 
               <View style={styles.wordList}>
+                <View style={styles.columnHeadings}>
+                  <Text style={styles.columnTitle}>English</Text>
+                  <Text style={[styles.columnTitle, styles.question]}>Remember?</Text>
+                  <Text style={[styles.columnTitle, styles.right]}>Armenian</Text>
+                </View>
                 {displayedWords.map((word, index) => {
                   const key = wordKey(word.textReleaseId, word.occurrence.id);
                   const isRevealed = !!revealed[key];
                   const isPlaying = requestedWord === key && (audio.playing || audio.loading);
                   const isLoading = isPlaying && audio.loading;
-                  const translation = meaning(word.occurrence);
+                  const translation = word.meanings.join('\n') || '—';
+                  // Longer meanings get the full row. Both layouts wrap without a line limit.
+                  const expanded = isRevealed && (word.meanings.length > 1 || translation.length * 11 * fontScale > translationWidth);
+                  const toggle = () => setRevealed(current => ({ ...current, [key]: !current[key] }));
+                  const answer = answers[key];
                   return (
                     <View
                       key={key}
-                      style={[styles.wordRow, index === displayedWords.length - 1 && styles.lastWordRow]}>
-                      <Pressable
-                        accessibilityLabel={`${isLoading ? 'Loading' : isPlaying ? 'Replay' : 'Play'} word ${word.occurrence.text}`}
-                        accessibilityRole="button"
-                        disabled={!word.occurrence.learning?.clip}
-                        onPress={() => playWord(word)}
-                        style={({ pressed }) => [styles.wordSide, pressed && styles.pressed]}>
-                        <View style={styles.englishLine}>
-                          <Text style={[styles.englishWord, isPlaying && styles.playingWord]}>{word.occurrence.text}</Text>
-                          <Ionicons name={isLoading ? 'hourglass-outline' : isPlaying ? 'volume-high' : 'volume-medium-outline'} size={18} color={isPlaying ? palette.primary : palette.inkMuted} accessible={false} />
-                        </View>
-                      </Pressable>
+                      style={index === displayedWords.length - 1 ? undefined : styles.divider}>
+                      <View style={styles.wordRow}>
+                        <Pressable
+                          accessibilityLabel={`${isLoading ? 'Loading' : isPlaying ? 'Replay' : 'Play'} word ${word.occurrence.text}`}
+                          accessibilityRole="button"
+                          disabled={!word.occurrence.learning?.clip}
+                          onPress={() => playWord(word)}
+                          style={({ pressed }) => [styles.wordSide, pressed && styles.pressed]}>
+                          <Text style={[styles.englishWord, width < 360 && styles.narrowWord, isPlaying && styles.playingWord]}>{word.occurrence.text}</Text>
+                          <Ionicons name={isLoading ? 'hourglass-outline' : isPlaying ? 'volume-high' : 'volume-medium-outline'} size={17} color={isPlaying ? palette.primary : palette.inkMuted} accessible={false} />
+                        </Pressable>
 
-                      <Pressable
-                        accessibilityLabel={`${isRevealed ? 'Hide' : 'Reveal'} Armenian translation for ${word.occurrence.text}`}
-                        accessibilityRole="button"
-                        accessibilityState={{ expanded: isRevealed }}
-                        onPress={() => setRevealed(current => ({ ...current, [key]: !current[key] }))}
-                        style={({ pressed }) => [styles.translationSide, pressed && styles.pressed]}>
-                        {isRevealed ? <Text numberOfLines={2} style={styles.translation}>{translation || '—'}</Text>
-                          : <View style={styles.translationCover} accessible={false} aria-hidden />}
-                      </Pressable>
+                        <View style={styles.answers}>
+                          <RecallButton word={word} status="LEARNED" selected={answer === 'LEARNED'} onReview={review} />
+                          <RecallButton word={word} status="LEARNING" selected={answer === 'LEARNING'} onReview={review} />
+                        </View>
+                        <Pressable
+                          accessibilityLabel={`${isRevealed ? 'Hide' : 'Reveal'} Armenian translation for ${word.occurrence.text}`}
+                          accessibilityRole="button"
+                          accessibilityState={{ expanded: isRevealed }}
+                          accessibilityValue={isRevealed && !expanded ? { text: translation } : undefined}
+                          onPress={toggle}
+                          style={({ pressed }) => [styles.translationSide, pressed && styles.pressed]}>
+                          {isRevealed && !expanded ? <Text style={styles.translation}>{translation}</Text>
+                            : <View style={styles.translationCover}>
+                                <Ionicons name={expanded ? 'eye-off-outline' : 'eye-outline'} size={16} color={palette.primaryStrong} accessible={false} />
+                                <Text style={styles.revealLabel}>{expanded ? 'Hide' : 'Reveal'}</Text>
+                              </View>}
+                        </Pressable>
+                      </View>
+                      {expanded ? <Text accessibilityLiveRegion="polite" style={[styles.translation, styles.fullMeaning]}>{translation}</Text> : null}
                     </View>
                   );
                 })}
               </View>
+              <SyncNotice />
             </>
           ) : selectedReleaseId ? (
             <View style={styles.emptyCard}>
@@ -205,6 +273,7 @@ export function WordsScreen() {
   );
 }
 
+const reviewWidth = controlSize.standard * 2;
 const styles = StyleSheet.create({
   screen: {
     gap: spacing[6],
@@ -277,59 +346,57 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     overflow: 'hidden',
   },
-  wordRow: {
-    alignItems: 'stretch',
-    borderBottomColor: palette.border,
-    borderBottomWidth: 1,
-    flexDirection: 'row',
-    minHeight: 76,
-  },
-  lastWordRow: {
-    borderBottomWidth: 0,
-  },
+  columnHeadings: { flexDirection: 'row', alignItems: 'center', backgroundColor: palette.surfaceSubtle, paddingVertical: spacing[3] },
+  columnTitle: { flex: 1, color: palette.inkMuted, ...typography.caption, paddingHorizontal: spacing[2] },
+  question: { flex: 0, width: reviewWidth, textAlign: 'center', paddingHorizontal: 0 },
+  right: { textAlign: 'right' },
+  answers: { width: reviewWidth, flexDirection: 'row', alignItems: 'center' },
+  thumb: { width: controlSize.standard, height: controlSize.standard, justifyContent: 'center', alignItems: 'center' },
+  badge: { width: 38, height: 38, borderRadius: radii.full, alignItems: 'center', justifyContent: 'center' },
+  yes: { backgroundColor: palette.primarySoft },
+  no: { backgroundColor: palette.warningSurface },
+  selectedYes: { backgroundColor: palette.primary },
+  selectedNo: { backgroundColor: palette.accentStrong },
+  divider: { borderBottomColor: palette.border, borderBottomWidth: 1 },
+  wordRow: { flexDirection: 'row', minHeight: 76 },
   wordSide: {
     flex: 1,
     justifyContent: 'center',
-    paddingHorizontal: spacing[3],
-    paddingVertical: spacing[4],
-  },
-  englishLine: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: spacing[2],
+    paddingLeft: spacing[2],
+    paddingVertical: spacing[3],
+    gap: spacing[1],
   },
   englishWord: {
     color: palette.ink,
-    fontSize: 18,
+    fontSize: 16,
     fontWeight: '600',
-    lineHeight: 28,
-    flexShrink: 1,
+    lineHeight: 22,
   },
+  narrowWord: { fontSize: 15 },
   playingWord: {
     color: palette.primary,
   },
   translationSide: {
     alignItems: 'flex-end',
-    borderLeftColor: palette.border,
-    borderLeftWidth: 1,
     flex: 1,
     justifyContent: 'center',
-    paddingHorizontal: spacing[3],
-    paddingVertical: spacing[4],
+    paddingRight: spacing[2],
+    paddingVertical: spacing[3],
   },
   translation: {
     color: palette.primaryStrong,
-    fontSize: 19,
+    fontSize: 16,
     fontWeight: '600',
-    lineHeight: 28,
+    lineHeight: 24,
     textAlign: 'right',
+    width: '100%',
   },
+  fullMeaning: { paddingHorizontal: spacing[3], paddingBottom: spacing[4] },
+  revealLabel: { color: palette.primaryStrong, ...typography.caption, flexShrink: 1 },
   translationCover: {
-    width: '65%',
-    maxWidth: spacing[16],
-    height: spacing[4],
-    backgroundColor: palette.borderStrong,
-    borderRadius: radii.full,
+    flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: spacing[1],
+    paddingHorizontal: spacing[2], paddingVertical: spacing[2], maxWidth: '100%',
+    backgroundColor: palette.surfaceSubtle, borderRadius: radii.md,
   },
   emptyCard: {
     backgroundColor: palette.surface,
