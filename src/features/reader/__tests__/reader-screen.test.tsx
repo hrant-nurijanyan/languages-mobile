@@ -42,6 +42,7 @@ const settings: AppSettings = {
 };
 const mockResource = { response, settings };
 const mockAudio = {
+  heldOccurrenceId: undefined as string | undefined,
   playing: true, loading: false, sample: 100, occurrenceId: null as string | null, repetition: undefined as PlaybackState['repetition'],
   error: null, canResume: false, setSample: jest.fn(),
   play: jest.fn(async (_steps: PlaybackStep[], _pauseMs: number, _publicationId?: string, _sample?: number) => undefined), warm: jest.fn(),
@@ -59,7 +60,7 @@ const refresh = () => act(async () => renderer.update(<ReaderScreen lessonId="te
 
 beforeEach(async () => {
   jest.useFakeTimers(); jest.clearAllMocks();
-  Object.assign(mockAudio, { playing: true, loading: false, sample: 100, occurrenceId: null, repetition: undefined, canResume: false, error: null });
+  Object.assign(mockAudio, { playing: true, loading: false, sample: 100, occurrenceId: null, heldOccurrenceId: undefined, repetition: undefined, canResume: false, error: null });
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   await act(async () => { renderer = create(<ReaderScreen lessonId="test-lesson" />); });
 });
@@ -392,6 +393,21 @@ it('turns selected words green immediately while their save is still pending', a
   expect(button('testID', 'reader-word-cat1').props.accessibilityState.selected).toBe(true);
   await tapWord('cat1');
   expect(color()).toBe(palette.ink);
+});
+
+it('holds the practice background at the next word boundary until narration resumes', async () => {
+  const background = (id: string) => StyleSheet.flatten(renderer.root.findAll(
+    node => node.props.testID === `reader-word-text-${id}`)[0].props.style).backgroundColor;
+  mockAudio.sample = 500;
+  mockAudio.heldOccurrenceId = 'cat1';
+  await refresh();
+  expect(background('cat1')).toBe(palette.primarySoft);
+  expect(background('a2')).toBeUndefined();
+
+  mockAudio.heldOccurrenceId = undefined;
+  await refresh();
+  expect(background('cat1')).toBeUndefined();
+  expect(background('a2')).toBe(palette.primarySoft);
 });
 
 it('highlights the spoken unknown word and its translation red in Listen without pulsing', async () => {

@@ -49,8 +49,8 @@ function ReadingWorkspace({ response, settings, fontNotice }: { response: Reader
   const effect = unknownWordEffect(mode);
   const audio = usePlayback(token ?? '', user?.id ?? '', response.publicationId);
   const tokenized = useMemo(() => textTokens(text), [text]);
-  const activeId = audio.occurrenceId ?? activeOccurrence(text, audio.sample);
-  const highlightedOccurrenceId = audio.playing
+  const activeId = audio.heldOccurrenceId ?? audio.occurrenceId ?? activeOccurrence(text, audio.sample);
+  const highlightedOccurrenceId = audio.playing && !audio.heldOccurrenceId
     ? audio.repetition?.kind === 'word' ? audio.occurrenceId : activeId
     : null;
   const pulseKey = audio.repetition ? `${audio.repetition.kind}:${audio.repetition.index}:${audio.repetition.total}` : 'narration';

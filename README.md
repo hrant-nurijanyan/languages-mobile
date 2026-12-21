@@ -113,3 +113,12 @@ with 14 Armenian vocabulary entries and real ElevenLabs narration/alignment.
 The old short test fixtures were backed up and removed at the user's request.
 One live narration request was explicitly approved and completed on 2026-10-15;
 the boundary correction reuses that recording without further provider requests.
+
+## Library review
+
+Open a text in Library to review up to ten unknown words at a time. Tap an English word to hear it, hold it for the complete sentence, or tap the covered Armenian meaning to reveal it manually.
+
+- **Remember** plays the word and a one-second chime. The meaning appears after a 500 ms delay and a 250 ms fade by default. Confirm with **Sure?** to mark the word learned, including matching occurrences in this text.
+- **Forgot** plays the word, optionally followed by the sentence, then advances. Missed words stay in the Library.
+- Admins control the reveal delay, fade duration, and automatic sentence playback after a miss or long press in **App Settings → Library review**. Both playback options default to on. Long press always opens the sentence for manual playback.
+- The app fetches shared settings when the Library opens. Deploy the backend with its Library settings migration before enabling the controls in Admin. Older API responses use the defaults above.

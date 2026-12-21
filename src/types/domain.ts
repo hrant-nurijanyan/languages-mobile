@@ -64,6 +64,10 @@ export interface AppSettings {
   translationLetterSpacingMin: number;
   translationLetterSpacingMax: number;
   wordRepetitionPauseMs: number;
+  libraryRevealDelayMs?: number;
+  libraryFadeDurationMs?: number;
+  libraryPlaySentenceAfterMiss?: boolean;
+  libraryPlaySentenceOnLongPress?: boolean;
   createdAt: string;
   updatedAt: string;
 }

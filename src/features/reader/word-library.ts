@@ -1,5 +1,5 @@
-import { meaning, wordClipSteps, wordKey } from './model';
-import type { ReaderWord, WordStatus } from './types';
+import { readingTapSteps, meaning, wordClipSteps, wordKey } from './model';
+import type { ReaderText, ReaderWord, WordStatus } from './types';
 
 export interface LibraryWord extends ReaderWord {
   occurrenceIds: string[];
@@ -98,4 +98,24 @@ export function shuffleLibraryWords<T extends ReaderWord>(words: T[], random = M
   // the same permutation. Do not alter the canonical source-order array.
   if (shuffled.length > 1 && shuffled.every((word, index) => word === words[index])) shuffled.push(shuffled.shift()!);
   return shuffled;
+}
+
+// Authors can split one sentence into several recordings for pronunciation.
+// A heading or a paragraph break also ends a context, even without a period.
+export function reviewContext(text: ReaderText, word: ReaderWord) {
+  const {sentences} = text;
+  const at = sentences.findIndex(s => s.id === word.occurrence.sentenceId);
+  if (at < 0) return {label: word.sentence, steps: []};
+  const boundary = (i: number) => {
+    const part = sentences[i];
+    const gap = text.text.slice(part.charEnd, sentences[i + 1].charStart);
+    return /[.!?…]["'”’)]*$/u.test(part.text.trim()) || /\n\s*\n/.test(gap)
+      || (/[A-Z]/.test(part.text) && !/[a-z]/.test(part.text) && gap.includes('\n'));
+  };
+  let first = at, last = at;
+  while (first > 0 && !boundary(first - 1)) first--;
+  while (last + 1 < sentences.length && !boundary(last)) last++;
+  const parts = sentences.slice(first, last + 1);
+  const steps = parts.flatMap(part => readingTapSteps(text, {...word.occurrence, sentenceId: part.id}));
+  return {label: parts.map(part => part.text).join(' '), steps: steps.length === parts.length ? steps : []};
 }

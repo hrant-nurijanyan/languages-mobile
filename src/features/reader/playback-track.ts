@@ -138,7 +138,8 @@ export function createPlaybackTrack(steps: PlaybackStep[], assets: ReadonlyMap<s
   return { parts: [wavHeader(frameCount), ...parts], spans, frameCount, sampleRate: TRACK_SAMPLE_RATE };
 }
 
-interface TrackPosition {
+export interface TrackPosition {
+  heldOccurrenceId?: string;
   sample: number;
   occurrenceId: string | null;
   repetition?: NonNullable<PlaybackStep['repetition']> & { occurrenceId?: string };
@@ -154,8 +155,13 @@ export function trackPosition(track: Pick<PlaybackTrack, 'spans' | 'frameCount'>
   const span = track.spans[low];
   const source = span.silence ? span.sourceEnd : Math.min(span.sourceEnd, span.sourceStart + Math.max(0, frame - span.start));
   const repetition = span.step.repetition;
-  // Keep the drill target through silent gaps without highlighting it during silence.
+  // At the cut, the narration sample can already belong to the following word.
+  // Hold the practice background independently of speech effects and seek time.
+  const upcoming = span.silence ? track.spans[low + 1]?.step : undefined;
+  const target = repetition?.kind === 'word' ? span.step : upcoming;
+  const heldOccurrenceId = span.silence && target?.repetition?.kind === 'word' ? target.occurrenceId : undefined;
   return { sample: span.step.channel === 'drill' && span.step.repetition?.kind !== 'sentence' ? span.step.narrationSample : source + (span.step.timelineOffset ?? 0),
+    heldOccurrenceId,
     occurrenceId: span.silence ? null : span.step.occurrenceId ?? null,
     repetition: repetition && { ...repetition, occurrenceId: repetition.kind === 'word' ? span.step.occurrenceId : undefined } };
 }
