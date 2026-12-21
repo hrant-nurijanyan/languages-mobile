@@ -1,4 +1,4 @@
-import { buildWordLibrary, shuffleLibraryWords, wordPlayback } from '../word-library';
+import { reviewContext, buildWordLibrary, shuffleLibraryWords, wordPlayback } from '../word-library';
 import type { ReaderWord, WordStatus } from '../types';
 import { fixture } from '../testing/fixture';
 
@@ -95,4 +95,18 @@ describe('word library', () => {
       { occurrenceIds: ['release-a-cat1', 'again'], meanings: ['կատու'] },
     ]);
   });
+});
+
+it('reassembles split context recordings through the end of the sentence', () => {
+  const word = makeWord('release-a',1,'LEARNING');
+  const parts = ['Title.', 'Joseph was', 'the greatest dealer,', 'by far.', 'Next.'];
+  const text = {...fixture, text: parts.join(' '), narrationSource:'SENTENCES' as const,
+    sentences: parts.map((value,i) => ({
+      ...fixture.sentences[0], id:'s'+i, text:value, asset:{...fixture.narration,id:'clip-'+i},
+      charStart:parts.slice(0,i).join(' ').length + (i ? 1 : 0), charEnd:parts.slice(0,i+1).join(' ').length,
+    }))};
+  word.occurrence.sentenceId = 's2';
+  const result = reviewContext(text,word);
+  expect(result.label).toEqual('Joseph was the greatest dealer, by far.');
+  expect(result.steps.map(step => step.asset.id)).toEqual(['clip-1','clip-2','clip-3']);
 });

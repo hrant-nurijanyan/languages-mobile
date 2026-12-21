@@ -11,7 +11,11 @@ jest.mock('expo-router', () => ({ useRouter: () => ({ push: jest.fn(), replace: 
   useFocusEffect: (callback: () => void | (() => void)) => { jest.requireActual<typeof React>('react').useEffect(callback, [callback]); },
 }));
 jest.mock('@/src/shared/auth/session-context', () => ({ useSession: () => mockSession }));
-jest.mock('@/src/shared/api/client', () => ({ apiClient: { getWords: jest.fn() } }));
+jest.mock('@/src/shared/api/client', () => ({ apiClient: {
+  getWords: jest.fn(), getPublication: async () => ({ manifest: { texts: [jest.requireActual('../testing/fixture').fixture] } }),
+} }));
+const mockChime = { play: jest.fn(), seekTo: jest.fn(async () => undefined) };
+jest.mock('expo-audio', () => ({useAudioPlayer: () => mockChime}));
 jest.mock('@/src/shared/ui/screen-container', () => ({ ScreenContainer: ({ children }: { children: React.ReactNode }) => children }));
 jest.mock('../use-resource', () => ({ useResource: () => ({ value: mockResource, loading: false, error: null }) }));
 jest.mock('../use-playback', () => ({ usePlayback: (...args: unknown[]) => { mockPlaybackArgs(...args); return mockAudio; } }));
@@ -43,9 +47,10 @@ beforeEach(() => {
   Object.assign(mockAudio, { playing: false, loading: false, error: null });
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 });
-afterEach(async () => { await act(async () => renderer?.unmount()); mockResource.words = mockWords; });
+afterEach(async () => { await act(async () => renderer?.unmount()); jest.useRealTimers(); mockResource.words = mockWords; });
 
-it('reveals every meaning in full and lets the learner correct one answer for all duplicates', async () => {
+it('requires confirmation after reveal and saves all duplicate occurrences together', async () => {
+  jest.useFakeTimers();
   const duplicate = makeWord('again', 3);
   const long = 'նրա նյարդերին ազդում էր, նյարդայնացնում էր նրան';
   duplicate.occurrence = { ...duplicate.occurrence, text: 'FIRST', learning: {
@@ -61,17 +66,53 @@ it('reveals every meaning in full and lets the learner correct one answer for al
   expect(meaning()[0].props.numberOfLines).toBeUndefined();
   await act(async () => button('I remember first').props.onPress());
   expect(button('I remember first').props.accessibilityState.selected).toBe(true);
+  expect(saveReaderChanges).not.toHaveBeenCalled();
+  expect(mockChime.play).toHaveBeenCalledTimes(1);
+  expect(mockAudio.play).toHaveBeenCalledTimes(1);
+  await act(async () => { jest.advanceTimersByTime(499); });
+  expect(button('Sure? first')).toBeUndefined();
+  await act(async () => { jest.advanceTimersByTime(1); });
+  await act(async () => { jest.advanceTimersByTime(320); });
+  await act(async () => button('Sure? first').props.onPress());
   expect(saveReaderChanges).toHaveBeenCalledWith('user', ['first', 'again'].map(occurrenceId =>
     expect.objectContaining({ kind: 'word', occurrenceId, textReleaseId: 'release-a', publicationId: 'pub-release-a', status: 'LEARNED' })));
-  await act(async () => button('Shuffle words').props.onPress());
-  expect(meaning()).toHaveLength(0);
-  expect(button('I remember first').props.accessibilityState.selected).toBe(true);
+  expect(button('I remember later')).toBeDefined();
+});
+
+it('plays word then context on a miss and waits for playback before advancing', async () => {
+  jest.useFakeTimers();
+  await render();
+  mockAudio.playing = true;
   await act(async () => button("I don't remember first").props.onPress());
-  expect(button('I remember first').props.accessibilityState.selected).toBe(false);
   expect(button("I don't remember first").props.accessibilityState.selected).toBe(true);
-  expect(saveReaderChanges).toHaveBeenLastCalledWith('user', ['first', 'again'].map(occurrenceId =>
-    expect.objectContaining({ occurrenceId, status: 'LEARNING' })));
-  expect(mockAudio.play).not.toHaveBeenCalled();
+  expect(mockAudio.play).toHaveBeenCalledWith([expect.objectContaining({asset: fixture.occurrences[1].learning!.clip}),
+    expect.objectContaining({asset: fixture.narration, startSample:0, endSample:900})],180,'pub-release-a');
+  await act(async () => { jest.advanceTimersByTime(1000); });
+  expect(saveReaderChanges).not.toHaveBeenCalled();
+  mockAudio.playing = false; await refresh();
+  expect(saveReaderChanges).toHaveBeenCalledWith('user', [expect.objectContaining({status:'LEARNING'})]);
+  expect(button('I remember later')).toBeDefined();
+});
+
+it('opens the full sentence on long press without marking it learned', async () => {
+  await render();
+  await act(async () => button('Play word first').props.onLongPress());
+  expect(renderer.root.findAll(node => node.props.children === fixture.text).length).toBeGreaterThan(0);
+  expect(mockAudio.play).toHaveBeenCalledWith([expect.objectContaining({asset:fixture.narration})],0,'pub-release-a');
+  expect(saveReaderChanges).not.toHaveBeenCalled();
+});
+
+it('moves from the tenth row to a shorter final group', async () => {
+  jest.useFakeTimers();
+  mockResource.words = Array.from({length:11}, (_,i) => makeWord('item'+i,1));
+  await render();
+  expect(order()).toHaveLength(10);
+  for(let i=0;i<10;i++){
+    await act(async () => button("I don't remember item"+i).props.onPress());
+    await act(async () => { jest.advanceTimersByTime(950); });
+  }
+  expect(order()).toEqual(['Play word item10']);
+  expect(button('I remember item10')).toBeDefined();
 });
 
 it('opens in text order, prepares only this text, and resets revealed meanings when shuffled', async () => {
@@ -124,4 +165,21 @@ it('cancels preloading and resets order when switching texts', async () => {
   expect(order()).toEqual(['Play word another']);
   expect(button('Shuffle words').props.disabled).toBe(true);
   expect(button('Restore text order')).toBeUndefined();
+});
+
+it('keeps manual context available with both automatic sentence switches off', async () => {
+  await render();
+  await act(async () => button('Review settings').props.onPress());
+  for(const label of ['Play sentence after a miss','Play sentence on long press']){
+    const control = renderer.root.find(node => node.props.accessibilityLabel === label && typeof node.props.onValueChange === 'function');
+    await act(async () => control.props.onValueChange(false));
+  }
+  await act(async () => button('Save settings').props.onPress());
+  await act(async () => button('Play word first').props.onLongPress());
+  expect(mockAudio.play).not.toHaveBeenCalled();
+  await act(async () => button('Play sentence').props.onPress());
+  expect(mockAudio.play).toHaveBeenCalledTimes(1);
+  await act(async () => button('Close').props.onPress());
+  await act(async () => button("I don't remember first").props.onPress());
+  expect(mockAudio.play).toHaveBeenLastCalledWith([expect.objectContaining({asset:fixture.occurrences[1].learning!.clip})],0,'pub-release-a');
 });
