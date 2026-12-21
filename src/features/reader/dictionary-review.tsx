@@ -21,6 +21,22 @@ type Props = {
   onReview: (word: LibraryWord, status: Answer) => void; onBack: () => void;
 };
 
+function RecallButton({label, up, selected, disabled, onPress}: {
+  label: string; up: boolean; selected: boolean; disabled: boolean; onPress: () => void;
+}) {
+  const icon = up ? 'thumbs-up' : 'thumbs-down';
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={label}
+      accessibilityState={{selected, disabled}} disabled={disabled} onPress={onPress}
+      style={({pressed}) => [s.icon, disabled && !selected && s.muted, pressed && s.pressed]}>
+      <View style={[s.badge, up ? s.up : s.down, selected && (up ? s.yes : s.no)]}>
+        <Ionicons accessible={false} name={selected ? icon : `${icon}-outline`} size={20}
+          color={selected ? palette.surface : up ? palette.primaryStrong : palette.accentStrong} />
+      </View>
+    </Pressable>
+  );
+}
+
 export function DictionaryReview({text, userId, token, onReview, onBack}: Props) {
   const audio = usePlayback(token, userId, text.publicationId);
   const chime = useAudioPlayer(require('../../../assets/audio/recall.wav'));
@@ -143,7 +159,7 @@ export function DictionaryReview({text, userId, token, onReview, onBack}: Props)
     const remaining = text.words.filter(w => !answers[w.occurrence.id]);
     const done = words.filter(w => answers[w.occurrence.id]);
     setOrder({shuffled: shuffle, words: [...done, ...(shuffle ? shuffleLibraryWords(remaining) : remaining)]});
-    list.current?.scrollTo({y:0, animated:false});
+    list.current?.scrollTo({y:Math.max(0, (positions.current[count % PAGE] ?? 0) - 96), animated:false});
   }
   const busy = phase === 'miss' || phase === 'revealing' || phase === 'waiting';
   const yes = phase !== 'ready' && phase !== 'miss';
@@ -185,12 +201,20 @@ export function DictionaryReview({text, userId, token, onReview, onBack}: Props)
                 cancel(); setContext(word);
                 if (options.onHold) void listen(word, 'sentence');
               }}>
-              {result ? <Ionicons name={result === 'LEARNED' ? 'checkmark-circle' : 'refresh-circle'} size={18}
-                color={result === 'LEARNED' ? palette.success : palette.danger} />
-                : playing || current ? <Ionicons name={playing ? 'volume-high' : 'volume-medium-outline'} color={palette.primaryStrong} size={18} />
-                : <Text style={s.number}>{start + i + 1}</Text>}
               <Text style={[s.term, current && s.bold]}>{label}</Text>
+              {playing && <Ionicons name="volume-high" color={palette.primaryStrong} size={16} accessible={false} />}
             </Pressable>
+            <View style={s.actions}>
+              <View style={s.pair}>
+                <RecallButton up label={(current && phase === 'confirm' ? 'Sure? ' : 'I remember ') + label}
+                  selected={current ? yes : result === 'LEARNED'} disabled={!current || busy} onPress={remember} />
+                <RecallButton up={false} label={"I don't remember " + label}
+                  selected={current ? phase === 'miss' : result === 'LEARNING'} disabled={!current || phase === 'miss'} onPress={miss} />
+              </View>
+              {current && <Text accessibilityLiveRegion="polite" style={[s.prompt, phase === 'miss' && s.forgot]}>
+                {phase === 'miss' ? 'Forgot' : phase === 'confirm' ? 'Sure?' : 'Remember'}
+              </Text>}
+            </View>
             <Pressable accessibilityRole="button" accessibilityState={{expanded:visible}} disabled={auto}
               accessibilityLabel={`${visible ? 'Hide' : 'Reveal'} Armenian translation for ${label}`} style={s.arm}
               onPress={() => setShown(prev => ({...prev,[id]: !visible}))}>
@@ -201,19 +225,6 @@ export function DictionaryReview({text, userId, token, onReview, onBack}: Props)
         })}
       </ScrollView>
       <Text style={s.help}>Hold a word to open its sentence</Text>
-      <View style={s.buttons}>
-        <Pressable accessibilityRole="button" accessibilityLabel={"I don't remember " + active.occurrence.text}
-          accessibilityState={{selected:phase === 'miss'}} disabled={phase === 'miss'} onPress={miss}
-          style={[s.answer, phase === 'miss' && s.no]}>
-          <Ionicons name={phase === 'miss' ? 'thumbs-down' : 'thumbs-down-outline'} color={phase === 'miss' ? 'white' : palette.ink} size={22} />
-          <Text style={[s.label, phase === 'miss' && s.white]}>Forgot</Text>
-        </Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel={(phase === 'confirm' ? 'Sure? ' : 'I remember ') + active.occurrence.text}
-          accessibilityState={{selected:yes}} disabled={busy} onPress={remember} style={[s.answer,s.primary,yes && s.yes]}>
-          <Ionicons name={yes ? 'thumbs-up' : 'thumbs-up-outline'} color="white" size={22} />
-          <Text style={[s.label,s.white]}>{phase === 'confirm' ? 'Sure?' : 'Remember'}</Text>
-        </Pressable>
-      </View>
     </> : <View style={s.complete}>
       <Ionicons name="checkmark-circle" size={52} color={palette.success} />
       <Text style={ui.title}>Review complete</Text>
@@ -242,23 +253,26 @@ const s = StyleSheet.create({
   counter: {color:palette.inkMuted,fontWeight:'600',fontSize:13,fontVariant:['tabular-nums']},
   list: {flex:1,borderRadius:16,backgroundColor:palette.surface},
   rows: {flexGrow:1},
-  row: {flex:1,flexDirection:'row',alignItems:'center',minHeight:48,paddingHorizontal:12,gap:8,borderBottomWidth:StyleSheet.hairlineWidth,borderColor:palette.border},
-  active: {backgroundColor:palette.surfaceMint,borderLeftWidth:4,borderLeftColor:palette.primary,paddingLeft:8},
-  english: {flex:1,flexDirection:'row',gap:9,alignItems:'center',minHeight:48,paddingVertical:5},
-  number: {fontSize:12,color:palette.inkMuted,textAlign:'center',width:18,fontVariant:['tabular-nums']},
+  row: {flexGrow:1,flexDirection:'row',alignItems:'center',minHeight:52,paddingHorizontal:10,gap:4,borderBottomWidth:StyleSheet.hairlineWidth,borderColor:palette.border},
+  active: {backgroundColor:palette.surfaceMint,borderLeftWidth:4,borderLeftColor:palette.primary,paddingLeft:6},
+  english: {flex:1,flexDirection:'row',gap:4,alignItems:'center',minHeight:48,paddingVertical:5},
   term: {color:palette.ink,fontSize:16,fontWeight:'500',flexShrink:1},
   bold: {fontWeight:'700',color:palette.primaryStrong},
   arm: {flex:1,alignItems:'flex-end',justifyContent:'center',minHeight:48,paddingVertical:5},
   block: {height:19,width:'79%',backgroundColor:'#E4E9E6',borderRadius:5},
   activeBlock: {backgroundColor:'#A4D5C8'},
   translation: {fontSize:15,fontWeight:'500',textAlign:'right',color:palette.primaryStrong},
-  buttons: {flexDirection:'row',gap:10},
-  answer: {minHeight:56,flex:1,borderRadius:16,alignItems:'center',justifyContent:'center',flexDirection:'row',gap:8,backgroundColor:palette.surface,borderWidth:1,borderColor:palette.borderStrong,paddingHorizontal:6},
-  primary: {backgroundColor:palette.primaryStrong,borderColor:palette.primaryStrong},
-  yes: {backgroundColor:'#15803D',borderColor:'#15803D'},
-  no: {backgroundColor:palette.danger,borderColor:palette.danger},
-  label: {fontWeight:'600',fontSize:16,color:palette.ink,flexShrink:1},
-  white: {color:'#fff'},
+  actions: {width:96, alignItems:'center'},
+  pair: {flexDirection:'row'},
+  badge: {width:38, height:38, borderRadius:19, alignItems:'center', justifyContent:'center'},
+  up: {backgroundColor:palette.primarySoft},
+  down: {backgroundColor:palette.warningSurface},
+  yes: {backgroundColor:'#15803D'},
+  no: {backgroundColor:palette.danger},
+  muted: {opacity:0.55},
+  pressed: {opacity:0.7},
+  prompt: {fontSize:12, fontWeight:'600', color:palette.primaryStrong, paddingBottom:6},
+  forgot: {color:palette.danger},
   help: {textAlign:'center',fontSize:13,color:palette.inkMuted,paddingVertical:11},
   sentence: {fontSize:20,lineHeight:30,color:palette.ink},
   complete: {alignItems:'center',justifyContent:'center',flex:1,gap:18},

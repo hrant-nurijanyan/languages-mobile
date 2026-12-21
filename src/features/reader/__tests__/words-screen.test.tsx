@@ -76,7 +76,7 @@ it('requires confirmation after reveal and saves all duplicate occurrences toget
   await act(async () => button('Sure? first').props.onPress());
   expect(saveReaderChanges).toHaveBeenCalledWith('user', ['first', 'again'].map(occurrenceId =>
     expect.objectContaining({ kind: 'word', occurrenceId, textReleaseId: 'release-a', publicationId: 'pub-release-a', status: 'LEARNED' })));
-  expect(button('I remember later')).toBeDefined();
+  expect(button('I remember later').props.disabled).toBe(false);
 });
 
 it('plays word then context on a miss and waits for playback before advancing', async () => {
@@ -91,7 +91,7 @@ it('plays word then context on a miss and waits for playback before advancing', 
   expect(saveReaderChanges).not.toHaveBeenCalled();
   mockAudio.playing = false; await refresh();
   expect(saveReaderChanges).toHaveBeenCalledWith('user', [expect.objectContaining({status:'LEARNING'})]);
-  expect(button('I remember later')).toBeDefined();
+  expect(button('I remember later').props.disabled).toBe(false);
 });
 
 it('opens the full sentence on long press without marking it learned', async () => {
@@ -107,6 +107,10 @@ it('moves from the tenth row to a shorter final group', async () => {
   mockResource.words = Array.from({length:11}, (_,i) => makeWord('item'+i,1));
   await render();
   expect(order()).toHaveLength(10);
+  for (let i = 0; i < 10; i++) {
+    expect(button('I remember item'+i).props.disabled).toBe(i !== 0);
+    expect(button("I don't remember item"+i).props.disabled).toBe(i !== 0);
+  }
   for(let i=0;i<10;i++){
     await act(async () => button("I don't remember item"+i).props.onPress());
     await act(async () => { jest.advanceTimersByTime(950); });
