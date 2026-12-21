@@ -78,6 +78,10 @@ it('reads the complete word before pausing, repeats it, then continues forward i
   expect(resumed.step).toMatchObject({ channel: 'narration', startSample: 15000 });
   expect(consonantFrames(resumed.start, resumed.end)).toBe(0);
   expect(trackPosition(track, drills[0].start + 100)).toMatchObject({ sample: 15000, occurrenceId: 'cat1' });
+  for (const gapStart of [spans[0].end, drills[0].end, drills[1].end]) {
+    expect(trackPosition(track, gapStart)).toMatchObject({ heldOccurrenceId: 'cat1', occurrenceId: null });
+  }
+  for (const clip of [...drills, resumed]) expect(trackPosition(track, clip.start).heldOccurrenceId).toBeUndefined();
   const voicedEdge = (span: typeof spans[number], first: boolean) => {
     let frame = first ? span.start : span.end;
     while (first ? frame < span.end : frame > span.start) {

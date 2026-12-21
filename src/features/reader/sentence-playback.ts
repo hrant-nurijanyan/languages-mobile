@@ -2,12 +2,11 @@ import { createAudioPlayer, createAudioPlaylist, setAudioModeAsync } from 'expo-
 import { Platform } from 'react-native';
 import type { PlaybackStep } from './model';
 import { prepareAudio, type PreparedAudio } from './prepared-audio';
-import { trackPosition } from './playback-track';
+import { trackPosition, type TrackPosition } from './playback-track';
 import { frameAtSample, playbackSegments, segmentAt, segmentKey, type PlaybackSegment } from './playback-segments';
 
-export type PlaybackState = {
-  playing: boolean; loading: boolean; sample: number; occurrenceId: string | null;
-  error: string | null; repetition?: ReturnType<typeof trackPosition>['repetition']; canResume: boolean;
+export type PlaybackState = TrackPosition & {
+  playing: boolean; loading: boolean; error: string | null; canResume: boolean;
 };
 export const initialPlaybackState: PlaybackState = {
   playing: false, loading: false, sample: 0, occurrenceId: null, error: null, canResume: false,
@@ -200,7 +199,7 @@ export class SentencePlayback {
         // Seek off Android's ENDED state now so a later tap needn't wait for
         // the player to become ready before it can seek.
         if (!('currentIndex' in player)) void player.seekTo(0, 0, 0).catch(() => undefined);
-        this.emit({ sample: session.segments[item.index].end, playing: false, loading: false, canResume: false, occurrenceId: null, repetition: undefined }); return;
+        this.emit({ sample: session.segments[item.index].end, playing: false, loading: false, canResume: false, occurrenceId: null, heldOccurrenceId: undefined, repetition: undefined }); return;
       }
       if (!playlist) return;
       if (index + 1 < session.queue.length) { playlist.skipTo(index + 1); player.play(); }
@@ -269,7 +268,7 @@ export class SentencePlayback {
       // A ready queue starts before React redraws the passage. Yielding even to
       // an already-resolved promise would put that expensive render before audio.
       if (!session.player || !this.audioModeReady) {
-        this.emit({ sample, loading: true, playing: false, canResume: false, repetition: undefined, occurrenceId: null, error: null });
+        this.emit({ sample, loading: true, playing: false, canResume: false, heldOccurrenceId: undefined, repetition: undefined, occurrenceId: null, error: null });
         await Promise.all([session.ready, this.ensureAudioMode()]);
       }
       const preparedAt = Date.now();
@@ -301,7 +300,7 @@ export class SentencePlayback {
       this.measurement = { tappedAt, preparedAt, readyAt: Date.now(), from: target, cached: warmed };
       this.lastMovement = Date.now(); this.lastClock = -1;
       session.started = true; player.play();
-      this.emit({ sample, playing: true, loading: false, canResume: false, repetition: undefined, occurrenceId: null, error: null });
+      this.emit({ sample, playing: true, loading: false, canResume: false, heldOccurrenceId: undefined, repetition: undefined, occurrenceId: null, error: null });
       clearInterval(this.timer); this.timer = setInterval(() => this.update(session), 50); this.fill(session);
     } catch (error) {
       if (ticket === this.generation && !this.lifetime.signal.aborted) this.fail(error instanceof Error ? error : new Error('Unable to play audio'));
@@ -333,7 +332,7 @@ export class SentencePlayback {
     session.player.play(); this.emit({ error: null, playing: true, loading: false, canResume: false });
     clearInterval(this.timer); this.timer = setInterval(() => this.update(session), 50); this.fill(session);
   }
-  stop() { this.pause(); this.active = undefined; this.emit({ canResume: false, repetition: undefined }); }
+  stop() { this.pause(); this.active = undefined; this.emit({ canResume: false, heldOccurrenceId: undefined, repetition: undefined }); }
   dispose() {
     this.lifetime.abort(); this.pause();
     for (const session of [...this.sessions.values()]) this.destroySession(session);
