@@ -19,7 +19,8 @@ type Answer = 'LEARNED' | 'LEARNING';
 
 async function loadWords(token: string) {
   await flushReaderChanges();
-  return apiClient.getWords(token);
+  const [{ words }, { settings }] = await Promise.all([apiClient.getWords(token), apiClient.getSettings(token)]);
+  return { words, settings };
 }
 
 export function WordsScreen() {
@@ -62,9 +63,9 @@ export function WordsScreen() {
     })));
   };
 
-  if (selectedText && token && user && !resource.loading && !resource.error) {
+  if (selectedText && resource.value && token && user && !resource.loading && !resource.error) {
     return <DictionaryReview key={user.id + ':' + selectedText.textReleaseId} text={selectedText}
-      token={token} userId={user.id} onReview={review} onBack={closeText} />;
+      settings={resource.value.settings} token={token} userId={user.id} onReview={review} onBack={closeText} />;
   }
 
   return (

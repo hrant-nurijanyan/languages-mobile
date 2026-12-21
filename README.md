@@ -119,6 +119,6 @@ the boundary correction reuses that recording without further provider requests.
 Open a text in Library to review up to ten unknown words at a time. Tap an English word to hear it, hold it for the complete sentence, or tap the covered Armenian meaning to reveal it manually.
 
 - **Remember** plays the word and a one-second chime. The meaning appears after a 500 ms delay and a 250 ms fade by default. Confirm with **Sure?** to mark the word learned, including matching occurrences in this text.
-- **Forgot** plays the word and its context, then advances. Missed words stay in the library.
-- The settings menu saves the delay, fade duration and two independent sentence playback preferences for the current learner on this device.
-- The library uses the existing published text and word-state APIs. No mobile-specific database migration is needed.
+- **Forgot** plays the word, optionally followed by the sentence, then advances. Missed words stay in the Library.
+- Admins control the reveal delay, fade duration, and automatic sentence playback after a miss or long press in **App Settings → Library review**. Both playback options default to on. Long press always opens the sentence for manual playback.
+- The app fetches shared settings when the Library opens. Deploy the backend with its Library settings migration before enabling the controls in Admin. Older API responses use the defaults above.

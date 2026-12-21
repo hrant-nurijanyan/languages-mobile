@@ -7,7 +7,8 @@ import { apiClient } from '@/src/shared/api/client';
 import { palette } from '@/src/shared/theme';
 import { ScreenContainer } from '@/src/shared/ui/screen-container';
 import type { ReaderText } from './types';
-import { ReviewOptions, ReviewSheet, useDictionaryOptions } from './dictionary-options';
+import type { AppSettings } from '@/src/types/domain';
+import { ReviewSheet } from './dictionary-options';
 import { SyncNotice } from './sync-notice';
 import { Action, ui } from './ui';
 import { usePlayback } from './use-playback';
@@ -17,7 +18,7 @@ const PAGE = 10;
 type Phase = 'ready' | 'waiting' | 'revealing' | 'confirm' | 'miss';
 type Answer = 'LEARNING' | 'LEARNED';
 type Props = {
-  text: WordLibraryText; userId: string; token: string;
+  settings: AppSettings; text: WordLibraryText; userId: string; token: string;
   onReview: (word: LibraryWord, status: Answer) => void; onBack: () => void;
 };
 
@@ -37,11 +38,15 @@ function RecallButton({label, up, selected, disabled, onPress}: {
   );
 }
 
-export function DictionaryReview({text, userId, token, onReview, onBack}: Props) {
+export function DictionaryReview({text, settings, userId, token, onReview, onBack}: Props) {
   const audio = usePlayback(token, userId, text.publicationId);
   const chime = useAudioPlayer(require('../../../assets/audio/recall.wav'));
-  const {options, save, warning} = useDictionaryOptions(userId);
-  const [settings, setSettings] = useState(false);
+  const {
+    libraryRevealDelayMs: delay = 500,
+    libraryFadeDurationMs: duration = 250,
+    libraryPlaySentenceAfterMiss: afterMiss = true,
+    libraryPlaySentenceOnLongPress: onHold = true,
+  } = settings;
   const [context, setContext] = useState<LibraryWord | null>(null);
   const [answers, setAnswers] = useState<Record<string, Answer>>({});
   const [shown, setShown] = useState<Record<string, boolean>>({});
@@ -121,16 +126,16 @@ export function DictionaryReview({text, userId, token, onReview, onBack}: Props)
   }, [onReview]);
   useEffect(() => {
     if (phase !== 'waiting') return;
-    const timer = setTimeout(() => setPhase('revealing'), options.delay);
+    const timer = setTimeout(() => setPhase('revealing'), delay);
     return () => clearTimeout(timer);
-  }, [phase, options.delay]);
+  }, [phase, delay]);
   useEffect(() => {
     if (phase !== 'revealing') return;
     opacity.setValue(0);
-    const fade = Animated.timing(opacity, {toValue: 1, duration: options.duration, useNativeDriver: Platform.OS !== 'web'});
+    const fade = Animated.timing(opacity, {toValue: 1, duration, useNativeDriver: Platform.OS !== 'web'});
     fade.start(({finished}) => { if (finished) setPhase('confirm'); });
     return () => fade.stop();
-  }, [phase, options.duration, opacity]);
+  }, [phase, duration, opacity]);
   useEffect(() => {
     if (phase !== 'miss') return;
     const timer = setTimeout(() => setMissElapsed(true), 900);
@@ -151,7 +156,7 @@ export function DictionaryReview({text, userId, token, onReview, onBack}: Props)
   function miss() {
     if (phase === 'miss') return;
     setPhase('miss');
-    void listen(active, options.afterMiss ? 'both' : 'word');
+    void listen(active, afterMiss ? 'both' : 'word');
   }
   function changeOrder(shuffle: boolean) {
     cancel(); setShown({}); setPhase('ready'); setMissElapsed(false);
@@ -173,9 +178,6 @@ export function DictionaryReview({text, userId, token, onReview, onBack}: Props)
       <Pressable accessibilityRole="button" accessibilityLabel={shuffled ? 'Restore text order' : 'Shuffle words'}
         disabled={words.length - count < 2 || phase !== 'ready'} onPress={() => changeOrder(!shuffled)} style={s.icon}>
         <Ionicons name={shuffled ? 'list' : 'shuffle'} color={palette.primaryStrong} size={22} />
-      </Pressable>
-      <Pressable accessibilityRole="button" accessibilityLabel="Review settings" style={s.icon} onPress={() => setSettings(true)}>
-        <Ionicons name="options-outline" color={palette.primaryStrong} size={23} />
       </Pressable>
     </View>
     <View style={s.progress}>
@@ -199,7 +201,7 @@ export function DictionaryReview({text, userId, token, onReview, onBack}: Props)
               accessibilityHint="Hold to open the original sentence" style={s.english}
               onPress={() => replay(word)} onLongPress={() => {
                 cancel(); setContext(word);
-                if (options.onHold) void listen(word, 'sentence');
+                if (onHold) void listen(word, 'sentence');
               }}>
               <Text style={[s.term, current && s.bold]}>{label}</Text>
               {playing && <Ionicons name="volume-high" color={palette.primaryStrong} size={16} accessible={false} />}
@@ -231,9 +233,8 @@ export function DictionaryReview({text, userId, token, onReview, onBack}: Props)
       <Text style={ui.subtitle}>{Object.values(answers).filter(a => a === 'LEARNED').length} recalled · {Object.values(answers).filter(a => a === 'LEARNING').length} to practice</Text>
       <Action title="Back to Library" onPress={onBack} />
     </View>}
-    {(notice || audio.error || warning) ? <Text accessibilityRole="alert" style={ui.notice}>{notice || audio.error || warning}</Text> : null}
+    {(notice || audio.error) ? <Text accessibilityRole="alert" style={ui.notice}>{notice || audio.error}</Text> : null}
     <SyncNotice />
-    {settings && <ReviewOptions options={options} save={save} close={() => setSettings(false)} />}
     {context && <ReviewSheet title={context.occurrence.text} close={() => {cancel(); setContext(null);}}>
       <Text style={s.sentence}>{publicationText ? reviewContext(publicationText, context).label : context.sentence}</Text>
       <Text style={ui.subtitle}>{context.meanings.join('\n')}</Text>

@@ -32,9 +32,9 @@ const makeWord = (id: string, index: number, release = 'release-a'): ReaderWord 
   occurrence: { ...fixture.occurrences[index], id, text: id }, sentence: fixture.text, status: 'LEARNING',
 });
 const mockWords = [makeWord('later', 3), makeWord('first', 1), makeWord('another', 1, 'release-b')];
-const mockResource = { words: mockWords };
+const mockResource = { words: mockWords, settings: {} };
 const mockCancel = jest.fn(), mockPlaybackArgs = jest.fn();
-const mockAudio = { playing: false, loading: false, error: null, play: jest.fn(async () => undefined),
+const mockAudio = { playing: false, loading: false, error: null, play: jest.fn(async (_steps: PlaybackStep[]) => undefined),
   stop: jest.fn(), warm: jest.fn(), preload: jest.fn((_plans: PlaybackStep[][]) => mockCancel) };
 let renderer: ReactTestRenderer;
 const buttons = () => renderer.root.findAll(node => typeof node.props.onPress === 'function');
@@ -47,7 +47,7 @@ beforeEach(() => {
   Object.assign(mockAudio, { playing: false, loading: false, error: null });
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 });
-afterEach(async () => { await act(async () => renderer?.unmount()); jest.useRealTimers(); mockResource.words = mockWords; });
+afterEach(async () => { await act(async () => renderer?.unmount()); jest.useRealTimers(); mockResource.words = mockWords; mockResource.settings = {}; });
 
 it('requires confirmation after reveal and saves all duplicate occurrences together', async () => {
   jest.useFakeTimers();
@@ -172,13 +172,9 @@ it('cancels preloading and resets order when switching texts', async () => {
 });
 
 it('keeps manual context available with both automatic sentence switches off', async () => {
+  mockResource.settings = { libraryPlaySentenceAfterMiss: false, libraryPlaySentenceOnLongPress: false };
   await render();
-  await act(async () => button('Review settings').props.onPress());
-  for(const label of ['Play sentence after a miss','Play sentence on long press']){
-    const control = renderer.root.find(node => node.props.accessibilityLabel === label && typeof node.props.onValueChange === 'function');
-    await act(async () => control.props.onValueChange(false));
-  }
-  await act(async () => button('Save settings').props.onPress());
+  expect(button('Review settings')).toBeUndefined();
   await act(async () => button('Play word first').props.onLongPress());
   expect(mockAudio.play).not.toHaveBeenCalled();
   await act(async () => button('Play sentence').props.onPress());
@@ -187,3 +183,31 @@ it('keeps manual context available with both automatic sentence switches off', a
   await act(async () => button("I don't remember first").props.onPress());
   expect(mockAudio.play).toHaveBeenLastCalledWith([expect.objectContaining({asset:fixture.occurrences[1].learning!.clip})],0,'pub-release-a');
 });
+
+it('uses the global reveal delay and fade duration', async () => {
+  jest.useFakeTimers();
+  mockResource.settings = { libraryRevealDelayMs: 1200, libraryFadeDurationMs: 0 };
+  await render();
+  await act(async () => button('I remember first').props.onPress());
+  await act(async () => { jest.advanceTimersByTime(1199); });
+  expect(button('Sure? first')).toBeUndefined();
+  await act(async () => { jest.advanceTimersByTime(1); });
+  await act(async () => { jest.advanceTimersByTime(50); });
+  expect(button('Sure? first')).toBeDefined();
+});
+
+it.each([[true, false], [false, true]])(
+  'applies sentence playback independently for misses (%s) and long presses (%s)',
+  async (afterMiss, onHold) => {
+    mockResource.settings = { libraryPlaySentenceAfterMiss: afterMiss, libraryPlaySentenceOnLongPress: onHold };
+    await render();
+    await act(async () => button('Play word first').props.onLongPress());
+    expect(mockAudio.play).toHaveBeenCalledTimes(onHold ? 1 : 0);
+    await act(async () => button('Close').props.onPress());
+    await act(async () => button("I don't remember first").props.onPress());
+    const [steps] = mockAudio.play.mock.calls.at(-1)!;
+    expect(steps.map(step => step.asset)).toEqual([
+      fixture.occurrences[1].learning!.clip, ...(afterMiss ? [fixture.narration] : []),
+    ]);
+  },
+);
