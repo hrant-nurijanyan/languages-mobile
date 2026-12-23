@@ -73,7 +73,9 @@ export function SentenceExplanation({ item, onClose }: { item: OpenNote; onClose
 }
 
 const styles = StyleSheet.create({
-  trigger: { alignSelf: 'stretch', justifyContent: 'flex-end', alignItems: 'center', width: controlSize.minimumTarget, minHeight: controlSize.minimumTarget },
+  // Keep the badge beside the punctuation and leave the spare tap area after it.
+  trigger: { alignSelf: 'stretch', justifyContent: 'flex-end', alignItems: 'flex-start', paddingStart: 2,
+    width: controlSize.minimumTarget, minHeight: controlSize.minimumTarget },
   icon: { width: badgeSize, height: badgeSize, borderRadius: radii.full, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.primarySoft },
   disabled: { opacity: 0.45 },
   pressed: { opacity: 0.65 },

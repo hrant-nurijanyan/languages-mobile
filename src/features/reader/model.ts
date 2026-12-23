@@ -191,11 +191,12 @@ export function buildPlayback(text: ReaderText, mode: ReadingModeSettings, state
       ? sentence.endSample
       : wordEnd;
     if (cursor < handoff) steps.push(...narration(cursor, handoff));
-    // Sentence lessons replay the original occurrence, including its lead-in,
-    // even when an older publication contains separately generated word audio.
-    // This preserves the exact voice, emphasis and pronunciation heard in context.
-    const shared = 'id' in text.narration && occurrence.learning!.clipSource === 'VOCABULARY';
-    const source = shared ? [{ asset: occurrence.learning!.clip, startSample: 0, endSample: occurrence.learning!.clip.frameCount }]
+    // Explicit edits replace only the drill. Keep the original sentence handoff
+    // and the in-context playback policy for older sentence publications.
+    const useClip = occurrence.learning!.clipSource === 'EDITED' ||
+      ('id' in text.narration && occurrence.learning!.clipSource === 'VOCABULARY');
+    const source = useClip ? [{ asset: occurrence.learning!.clip, startSample: 0, endSample: occurrence.learning!.clip.frameCount,
+      ...('id' in text.narration ? {} : { segmentId: occurrence.sentenceId }) }]
       : narration(wordStart, wordEnd);
     for (let i = 0; i < wordCount; i++) {
       steps.push(...source.map(step => ({ ...step, channel: 'drill' as const,
