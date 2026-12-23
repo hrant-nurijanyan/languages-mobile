@@ -80,6 +80,22 @@ const scrollPassage = (y: number) => act(async () => {
 const returnUp = () => button('accessibilityLabel', 'Scroll up to current word');
 const returnDown = () => button('accessibilityLabel', 'Scroll down to current word');
 
+it('places the explanation beside the period without shrinking its tap target', async () => {
+  const original = mockResource.response;
+  try {
+    mockResource.response = { ...response, manifest: { ...response.manifest, texts: [{
+      ...sentenceFixture, sentences: [{ ...sentenceFixture.sentences[0], explanation: 'Բացատրություն' }, sentenceFixture.sentences[1]],
+    }] } };
+    await refresh();
+    const endWord = renderer.root.findByProps({ testID: 'reader-word-cat1' });
+    expect(endWord.findAll(node => node.props.children === '.').length).toBeGreaterThan(0);
+    const trigger = button('accessibilityLabel', 'Explain sentence 1');
+    expect(StyleSheet.flatten(trigger.props.style({ pressed: false }))).toMatchObject({
+      alignItems: 'flex-start', paddingStart: 2, width: 44, minHeight: 44,
+    });
+  } finally { mockResource.response = original; }
+});
+
 it.each(DEFAULT_MODES)('opens explanations only when idle in $displayName without moving or playing the passage', async mode => {
   const original = mockResource.response;
   const explain = () => button('accessibilityLabel', 'Explain sentence 2');

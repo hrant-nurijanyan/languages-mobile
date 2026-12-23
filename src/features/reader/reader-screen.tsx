@@ -231,7 +231,7 @@ function ReadingWorkspace({ response, settings, fontNotice }: { response: Reader
             const highlighted = highlightedOccurrenceId === occurrence.id;
             return (
               <Fragment key={occurrence.id}>
-                <ReaderWordToken {...token} suffix={trailing}
+                <ReaderWordToken {...token} suffix={note ? trailing.trimEnd() : trailing}
                   note={note} onOpenNote={note && canExplain ? setOpenNote : undefined}
                   status={status} active={occurrence.id === activeId && audio.playing}
                   disabled={finishing || activating}

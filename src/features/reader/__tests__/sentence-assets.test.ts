@@ -15,6 +15,19 @@ const deep = { ...DEFAULT_MODES[1], unknownWordRepetitions: 2,
   repeatSentenceWhenUnknownCountAtLeast: 1, sentenceRepetitions: 2 };
 const selected = { 'release-a:cat2': 'LEARNING' as const };
 
+it('plays an approved edit in full for drills without changing the surrounding sentence', () => {
+  const edited: ReaderText = { ...text, occurrences: text.occurrences.map(word =>
+    word.id !== 'cat2' ? word : { ...word, learning: { ...word.learning!, clipSource: 'EDITED',
+      clip: { ...word.learning!.clip, id: 'replacement', frameCount: 137 } } }) };
+  const steps = buildPlayback(edited, deep, selected);
+  expect(playbackSegments(steps)).toHaveLength(2);
+  const context = (step: typeof steps[number]) => step.repetition?.kind !== 'word';
+  expect(steps.filter(context)).toEqual(buildPlayback(text, deep, selected).filter(context));
+  const drills = steps.filter(step => !context(step));
+  expect(drills).toHaveLength(2);
+  for (const step of drills) expect(step).toMatchObject({ asset: { id: 'replacement' }, startSample: 0, endSample: 137 });
+});
+
 it.each([
   ['word_practice_first', false, ['context', 'word', 'word']],
   ['word_practice_first', true, ['context', 'word', 'word', 'sentence', 'sentence']],
